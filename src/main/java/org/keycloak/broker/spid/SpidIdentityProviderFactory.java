@@ -16,40 +16,27 @@
  */
 package org.keycloak.broker.spid;
 
-import org.jboss.logging.Logger;
+import static org.keycloak.broker.spid.SpidIdentityProviderConfig.*;
+import static org.keycloak.provider.ProviderConfigProperty.*;
+
+import java.util.List;
+import java.util.Map;
+
 import org.keycloak.Config.Scope;
 import org.keycloak.broker.provider.AbstractIdentityProviderFactory;
 import org.keycloak.broker.saml.SAMLIdentityProviderFactory;
-import org.keycloak.dom.saml.v2.assertion.AttributeType;
-import org.keycloak.dom.saml.v2.metadata.*;
 import org.keycloak.models.IdentityProviderModel;
 import org.keycloak.models.KeycloakSession;
-import org.keycloak.provider.ConfiguredProvider;
 import org.keycloak.provider.ProviderConfigProperty;
 import org.keycloak.saml.common.constants.JBossSAMLURIConstants;
-import org.keycloak.saml.common.exceptions.ParsingException;
-import org.keycloak.saml.common.util.DocumentUtil;
-import org.keycloak.saml.processing.core.parsers.saml.SAMLParser;
 import org.keycloak.saml.validators.DestinationValidator;
-import org.w3c.dom.Element;
 
-import javax.xml.namespace.QName;
-import java.io.InputStream;
-import java.util.*;
-import java.util.stream.Collectors;
+public class SpidIdentityProviderFactory extends AbstractIdentityProviderFactory<SpidIdentityProvider> {
 
-/**
- * @author Pedro Igor
- */
-public class SpidIdentityProviderFactory extends AbstractIdentityProviderFactory<SpidIdentityProvider>
-        implements ConfiguredProvider {
+    public static final String PROVIDER_ID = "spid";
 
-    protected static final Logger logger = Logger.getLogger(SpidIdentityProviderFactory.class);
-
-    public static final String PROVIDER_ID = SAMLIdentityProviderFactory.PROVIDER_ID + "-spid";
-
-    private static final String MACEDIR_ENTITY_CATEGORY = "http://macedir.org/entity-category";
-    private static final String REFEDS_HIDE_FROM_DISCOVERY = "http://refeds.org/category/hide-from-discovery";
+    private static final String LOCALIZED = "Comma-separated language|value pairs, e.g. it|Servizi,en|Services";
+    private static final String DEFAULT_LEVEL = "[\"https://www.spid.gov.it/SpidL2\"]";
 
     private DestinationValidator destinationValidator;
 
@@ -60,6 +47,7 @@ public class SpidIdentityProviderFactory extends AbstractIdentityProviderFactory
 
     @Override
     public SpidIdentityProvider create(KeycloakSession session, IdentityProviderModel model) {
+        // Keycloak also creates the broker while closing an existing local session.
         return new SpidIdentityProvider(session, new SpidIdentityProviderConfig(model), destinationValidator);
     }
 
@@ -69,133 +57,116 @@ public class SpidIdentityProviderFactory extends AbstractIdentityProviderFactory
     }
 
     @Override
-    public Map<String, String> parseConfig(KeycloakSession session, InputStream inputStream) {
-        try {
-            Object parsedObject = SAMLParser.getInstance().parse(inputStream);
-            EntityDescriptorType entityType;
-
-            if (parsedObject instanceof EntitiesDescriptorType) {
-                entityType = (EntityDescriptorType) ((EntitiesDescriptorType) parsedObject).getEntityDescriptor()
-                        .get(0);
-            } else {
-                entityType = (EntityDescriptorType) parsedObject;
-            }
-
-            List<EntityDescriptorType.EDTChoiceType> choiceType = entityType.getChoiceType();
-
-            if (!choiceType.isEmpty()) {
-                IDPSSODescriptorType idpDescriptor = null;
-
-                // Metadata documents can contain multiple Descriptors (See ADFS metadata
-                // documents) such as RoleDescriptor, SPSSODescriptor, IDPSSODescriptor.
-                // So we need to loop through to find the IDPSSODescriptor.
-                for (EntityDescriptorType.EDTChoiceType edtChoiceType : entityType.getChoiceType()) {
-                    List<EntityDescriptorType.EDTDescriptorChoiceType> descriptors = edtChoiceType.getDescriptors();
-
-                    if (!descriptors.isEmpty() && descriptors.get(0).getIdpDescriptor() != null) {
-                        idpDescriptor = descriptors.get(0).getIdpDescriptor();
-                    }
-                }
-
-                if (idpDescriptor != null) {
-                    SpidIdentityProviderConfig samlIdentityProviderConfig = new SpidIdentityProviderConfig();
-                    String singleSignOnServiceUrl = null;
-                    boolean postBindingResponse = false;
-                    boolean postBindingLogout = false;
-                    for (EndpointType endpoint : idpDescriptor.getSingleSignOnService()) {
-                        if (endpoint.getBinding().toString()
-                                .equals(JBossSAMLURIConstants.SAML_HTTP_POST_BINDING.get())) {
-                            singleSignOnServiceUrl = endpoint.getLocation().toString();
-                            postBindingResponse = true;
-                            break;
-                        } else if (endpoint.getBinding().toString()
-                                .equals(JBossSAMLURIConstants.SAML_HTTP_REDIRECT_BINDING.get())) {
-                            singleSignOnServiceUrl = endpoint.getLocation().toString();
-                        }
-                    }
-                    String singleLogoutServiceUrl = null;
-                    for (EndpointType endpoint : idpDescriptor.getSingleLogoutService()) {
-                        if (postBindingResponse && endpoint.getBinding().toString()
-                                .equals(JBossSAMLURIConstants.SAML_HTTP_POST_BINDING.get())) {
-                            singleLogoutServiceUrl = endpoint.getLocation().toString();
-                            postBindingLogout = true;
-                            break;
-                        } else if (!postBindingResponse && endpoint.getBinding().toString()
-                                .equals(JBossSAMLURIConstants.SAML_HTTP_REDIRECT_BINDING.get())) {
-                            singleLogoutServiceUrl = endpoint.getLocation().toString();
-                            break;
-                        }
-
-                    }
-                    samlIdentityProviderConfig.setSingleLogoutServiceUrl(singleLogoutServiceUrl);
-                    samlIdentityProviderConfig.setSingleSignOnServiceUrl(singleSignOnServiceUrl);
-                    samlIdentityProviderConfig.setWantAuthnRequestsSigned(idpDescriptor.isWantAuthnRequestsSigned());
-                    samlIdentityProviderConfig.setAddExtensionsElementWithKeyInfo(false);
-                    samlIdentityProviderConfig.setValidateSignature(idpDescriptor.isWantAuthnRequestsSigned());
-                    samlIdentityProviderConfig.setPostBindingResponse(postBindingResponse);
-                    samlIdentityProviderConfig.setPostBindingAuthnRequest(postBindingResponse);
-                    samlIdentityProviderConfig.setPostBindingLogout(postBindingLogout);
-                    samlIdentityProviderConfig.setLoginHint(false);
-                    samlIdentityProviderConfig.setIdpEntityId(entityType.getEntityID());
-
-                    List<String> nameIdFormatList = idpDescriptor.getNameIDFormat();
-                    if (nameIdFormatList != null && !nameIdFormatList.isEmpty())
-                        samlIdentityProviderConfig.setNameIDPolicyFormat(nameIdFormatList.get(0));
-
-                    List<KeyDescriptorType> keyDescriptor = idpDescriptor.getKeyDescriptor();
-                    String defaultCertificate = null;
-
-                    if (keyDescriptor != null) {
-                        for (KeyDescriptorType keyDescriptorType : keyDescriptor) {
-                            Element keyInfo = keyDescriptorType.getKeyInfo();
-                            Element x509KeyInfo = DocumentUtil.getChildElement(keyInfo,
-                                    new QName("dsig", "X509Certificate"));
-
-                            if (KeyTypes.SIGNING.equals(keyDescriptorType.getUse())) {
-                                samlIdentityProviderConfig.addSigningCertificate(x509KeyInfo.getTextContent());
-                            } else if (KeyTypes.ENCRYPTION.equals(keyDescriptorType.getUse())) {
-                                samlIdentityProviderConfig.setEncryptionPublicKey(x509KeyInfo.getTextContent());
-                            } else if (keyDescriptorType.getUse() == null) {
-                                defaultCertificate = x509KeyInfo.getTextContent();
-                            }
-                        }
-                    }
-
-                    if (defaultCertificate != null) {
-                        if (samlIdentityProviderConfig.getSigningCertificates().length == 0) {
-                            samlIdentityProviderConfig.addSigningCertificate(defaultCertificate);
-                        }
-
-                        if (samlIdentityProviderConfig.getEncryptionPublicKey() == null) {
-                            samlIdentityProviderConfig.setEncryptionPublicKey(defaultCertificate);
-                        }
-                    }
-
-                    samlIdentityProviderConfig.setEnabledFromMetadata(entityType.getValidUntil() == null
-                            || entityType.getValidUntil().toGregorianCalendar().getTime()
-                            .after(new Date(System.currentTimeMillis())));
-
-                    // check for hide on login attribute
-                    if (entityType.getExtensions() != null
-                            && entityType.getExtensions().getEntityAttributes() != null) {
-                        for (AttributeType attribute : entityType.getExtensions().getEntityAttributes()
-                                .getAttribute()) {
-                            if (MACEDIR_ENTITY_CATEGORY.equals(attribute.getName())
-                                    && attribute.getAttributeValue().contains(REFEDS_HIDE_FROM_DISCOVERY)) {
-                                samlIdentityProviderConfig.setHideOnLogin(true);
-                            }
-                        }
-
-                    }
-                    return samlIdentityProviderConfig.getConfig();
-                }
-            }
-        } catch (ParsingException pe) {
-            logger.error("Could not parse IdP SAML Metadata", pe);
-            throw new RuntimeException("Could not parse IdP SAML Metadata", pe);
+    public Map<String, String> parseConfig(KeycloakSession session, String metadata) {
+        Map<String, String> config = new SAMLIdentityProviderFactory().parseConfig(session, metadata);
+        if (!config.isEmpty()) {
+            // SPID requires signed exchanges regardless of the IdP's WantAuthnRequestsSigned setting.
+            config.put(VALIDATE_SIGNATURE, "true");
+            config.put(WANT_ASSERTIONS_SIGNED, "true");
+            config.put(WANT_AUTHN_REQUESTS_SIGNED, "true");
+            config.put(SIGN_SP_METADATA, "true");
+            config.put(POST_BINDING_RESPONSE, "true");
+            config.put(FORCE_AUTHN, "true");
+            config.put(NAME_ID_POLICY_FORMAT, JBossSAMLURIConstants.NAMEID_FORMAT_TRANSIENT.get());
+            config.put(PRINCIPAL_TYPE, "ATTRIBUTE");
+            config.put(PRINCIPAL_ATTRIBUTE, "fiscalNumber");
+            config.put(AUTHN_CONTEXT_CLASS_REFS, DEFAULT_LEVEL);
+            config.put(ATTRIBUTE_CONSUMING_SERVICE_INDEX, Integer.toString(DEFAULT_ATTRIBUTE_CONSUMING_SERVICE_INDEX));
         }
+        return config;
+    }
 
-        return new HashMap<>();
+    @Override
+    public List<ProviderConfigProperty> getConfigProperties() {
+        return List.of(
+            required(ENTITY_ID, "Service provider entity ID", "Use the same SP entity ID for every SPID provider."),
+            required(IDP_ENTITY_ID, "Identity provider entity ID", "The entityID from the IdP metadata."),
+            required(SINGLE_SIGN_ON_SERVICE_URL, "Single sign-on service URL", "Login endpoint from the IdP metadata."),
+            text(SINGLE_LOGOUT_SERVICE_URL, "Single logout service URL"),
+            new ProviderConfigProperty(SIGNING_CERTIFICATE_KEY, "IdP signing certificates",
+                    "Base64 X.509 certificates, separated by commas for key rotation.", TEXT_TYPE, null, false, true),
+            flag(VALIDATE_SIGNATURE, "Validate signatures", true),
+            flag(WANT_ASSERTIONS_SIGNED, "Require signed assertions", true),
+            flag(WANT_AUTHN_REQUESTS_SIGNED, "Sign authentication requests", true),
+            flag(SIGN_SP_METADATA, "Sign SP metadata", true),
+            choice(SIGNATURE_ALGORITHM, "Signature algorithm", SIGNATURE_ALGORITHMS.toArray(String[]::new)),
+            choice(XML_SIG_KEY_INFO_KEY_NAME_TRANSFORMER, "SAML signature key name", "NONE", "KEY_ID", "CERT_SUBJECT"),
+            flag(WANT_ASSERTIONS_ENCRYPTED, "Require encrypted assertions", false),
+            flag(POST_BINDING_AUTHN_REQUEST, "HTTP POST for authentication requests", true),
+            flag(POST_BINDING_RESPONSE, "HTTP POST for responses", true),
+            flag(POST_BINDING_LOGOUT, "HTTP POST for logout", true),
+            flag(BACKCHANNEL_SUPPORTED, "Backchannel logout", false),
+            flag(FORCE_AUTHN, "Force authentication", true),
+            flag(ALLOW_CREATE, "Allow creation of the name identifier", true),
+            flag(LOGIN_HINT, "Pass login hint", false),
+            required(NAME_ID_POLICY_FORMAT, "NameID policy format", "SPID requires a transient NameID.",
+                    JBossSAMLURIConstants.NAMEID_FORMAT_TRANSIENT.get()),
+            choice(PRINCIPAL_TYPE, "Principal type", "ATTRIBUTE", "FRIENDLY_ATTRIBUTE"),
+            required(PRINCIPAL_ATTRIBUTE, "Principal attribute", "Attribute identifying the user at the IdP.", "fiscalNumber"),
+            choice(AUTHN_CONTEXT_COMPARISON_TYPE, "SPID level comparison", "exact", "minimum"),
+            required(AUTHN_CONTEXT_CLASS_REFS, "SPID level",
+                    "Enter one URI. To accept L2 or higher, use https://www.spid.gov.it/SpidL2 with minimum comparison.",
+                    DEFAULT_LEVEL),
+            text(ALLOWED_CLOCK_SKEW, "Allowed clock skew",
+                    "Tolerance in seconds for native SAML checks only. SPID time checks remain strict. Keep clocks synchronized.", "0"),
+            text(ATTRIBUTE_CONSUMING_SERVICE_INDEX, "Attribute consuming service index",
+                    "Use the same registered index for all enabled SPID providers in this realm.",
+                    Integer.toString(DEFAULT_ATTRIBUTE_CONSUMING_SERVICE_INDEX)),
+            text(ATTRIBUTE_CONSUMING_SERVICE_NAME, "Attribute consuming service names", LOCALIZED, null),
+            text(ORGANIZATION_NAMES, "Organization names", LOCALIZED, null),
+            text(ORGANIZATION_DISPLAY_NAMES, "Organization display names", LOCALIZED, null),
+            text(ORGANIZATION_URLS, "Organization URLs", "Comma-separated pairs, e.g. it|https://example.it", null),
+            flag(OTHER_CONTACT_SP_PRIVATE, "Private service provider", false),
+            text(OTHER_CONTACT_IPA_CODE, "IPA code for public administrations"),
+            text(OTHER_CONTACT_VAT_NUMBER, "Private SP VAT number"),
+            text(OTHER_CONTACT_FISCAL_CODE, "Private SP fiscal code"),
+            text(OTHER_CONTACT_COMPANY, "Technical contact company"),
+            text(OTHER_CONTACT_EMAIL, "Technical contact email"),
+            text(OTHER_CONTACT_PHONE, "Technical contact phone"),
+            text(BILLING_CONTACT_COMPANY, "Billing contact company"),
+            text(BILLING_CONTACT_EMAIL, "Billing contact email"),
+            text(BILLING_CONTACT_PHONE, "Billing contact phone"),
+            text(BILLING_ID_PAESE, "Billing VAT country"),
+            text(BILLING_ID_CODICE, "Billing VAT number"),
+            text(BILLING_CODICE_FISCALE, "Billing fiscal code"),
+            text(BILLING_ANAGRAFICA_DENOMINAZIONE, "Billing organization",
+                    "For an individual, enter the first and last name instead.", null),
+            text(BILLING_ANAGRAFICA_NOME, "Billing first name"),
+            text(BILLING_ANAGRAFICA_COGNOME, "Billing last name"),
+            text(BILLING_ANAGRAFICA_TITOLO, "Billing title"),
+            text(BILLING_ANAGRAFICA_CODICE_EORI, "Billing EORI code"),
+            text(BILLING_SEDE_INDIRIZZO, "Billing street"),
+            text(BILLING_SEDE_NUMERO_CIVICO, "Billing street number"),
+            text(BILLING_SEDE_CAP, "Billing postal code"),
+            text(BILLING_SEDE_COMUNE, "Billing municipality"),
+            text(BILLING_SEDE_PROVINCIA, "Billing province"),
+            text(BILLING_SEDE_NAZIONE, "Billing country"),
+            text(BILLING_TERZO_INTERMEDIARIO_SOGGETTO_EMITTENTE, "Third-party invoice issuer")
+        );
+    }
+
+    private static ProviderConfigProperty required(String name, String label, String help) {
+        return required(name, label, help, null);
+    }
+
+    private static ProviderConfigProperty required(String name, String label, String help, String value) {
+        return new ProviderConfigProperty(name, label, help, STRING_TYPE, value, false, true);
+    }
+
+    private static ProviderConfigProperty text(String name, String label) {
+        return text(name, label, label, null);
+    }
+
+    private static ProviderConfigProperty text(String name, String label, String help, String value) {
+        return new ProviderConfigProperty(name, label, help, STRING_TYPE, value);
+    }
+
+    private static ProviderConfigProperty flag(String name, String label, boolean value) {
+        return new ProviderConfigProperty(name, label, label, BOOLEAN_TYPE, Boolean.toString(value));
+    }
+
+    private static ProviderConfigProperty choice(String name, String label, String... options) {
+        return new ProviderConfigProperty(name, label, label, LIST_TYPE, options[0], options);
     }
 
     @Override
@@ -208,26 +179,4 @@ public class SpidIdentityProviderFactory extends AbstractIdentityProviderFactory
         super.init(config);
         this.destinationValidator = DestinationValidator.forProtocolMap(config.getArray("knownProtocols"));
     }
-
-    @Override
-    public List<ProviderConfigProperty> getConfigProperties() {
-
-        ResourceBundle bundle = ResourceBundle.getBundle("provider-config.messages", currentLocale());
-
-        return SpidIdentityProviderConfig.getConfigProperties()
-                .stream()
-                .map(p -> new ProviderConfigProperty(p.getName(), bundle.getString(p.getLabel()),
-                        bundle.getString(p.getHelpText()), p.getType(), p.getDefaultValue()))
-                .collect(Collectors.toList());
-    }
-
-    /**
-     * This method returns the current locale.
-     * <strong>This method is a stub</strong>. We need to find a method to access to realm's current locale
-     * @return Locale, current locale
-     */
-    private Locale currentLocale(){
-        return  Locale.ITALIAN;
-    }
-
 }

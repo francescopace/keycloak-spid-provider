@@ -1,4 +1,4 @@
-<fpa:CessionarioCommittente xmlns:fpa="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2">
+<fpa:CessionarioCommittente xmlns:fpa="https://spid.gov.it/invoicing-extensions">
     <fpa:DatiAnagrafici>
         <fpa:IdFiscaleIVA>
             <fpa:IdPaese>IT</fpa:IdPaese>

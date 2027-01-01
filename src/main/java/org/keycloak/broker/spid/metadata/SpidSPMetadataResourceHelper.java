@@ -1,29 +1,140 @@
 package org.keycloak.broker.spid.metadata;
 
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.function.BiConsumer;
+
+import org.jboss.logging.Logger;
+import org.keycloak.broker.spid.SpidIdentityProviderConfig;
+import org.keycloak.dom.saml.v2.metadata.AttributeConsumingServiceType;
+import org.keycloak.dom.saml.v2.metadata.ContactType;
+import org.keycloak.dom.saml.v2.metadata.ContactTypeType;
+import org.keycloak.dom.saml.v2.metadata.EntityDescriptorType;
+import org.keycloak.dom.saml.v2.metadata.ExtensionsType;
+import org.keycloak.dom.saml.v2.metadata.LocalizedNameType;
+import org.keycloak.dom.saml.v2.metadata.LocalizedURIType;
+import org.keycloak.dom.saml.v2.metadata.OrganizationType;
+import org.keycloak.dom.saml.v2.metadata.SPSSODescriptorType;
 import org.keycloak.saml.common.exceptions.ConfigurationException;
 import org.keycloak.saml.common.util.DocumentUtil;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
-import org.keycloak.broker.spid.SpidIdentityProviderConfig;
-import org.keycloak.dom.saml.v2.metadata.ContactType;
-import org.keycloak.dom.saml.v2.metadata.ExtensionsType;
 
 public class SpidSPMetadataResourceHelper {
 
+    private static final Logger logger = Logger.getLogger(SpidSPMetadataResourceHelper.class);
     private static final String XMLNS_NS = "http://www.w3.org/2000/xmlns/";
     private static final String SPID_METADATA_EXTENSIONS_NS = "https://spid.gov.it/saml-extensions";
-    private static final String FPA_METADATA_EXTENSIONS_NS = "http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2";
+    private static final String FPA_METADATA_EXTENSIONS_NS = "https://spid.gov.it/invoicing-extensions";
 
     private static final String FPA_QUALIFIED_NAME = "xmlns:fpa";
 
-    /*
-     * private SpidIdentityProviderConfig config;
-     * 
-     * public SpidSPMetadataResourceHelper(SpidIdentityProviderConfig config) {
-     * this.config = config;
-     * }
-     * 
-     */
+    void addAttributeService(SPSSODescriptorType sp, SpidIdentityProviderConfig config, String locale) {
+        AttributeConsumingServiceType service = new AttributeConsumingServiceType(config.getAttributeConsumingServiceIndex());
+        service.setIsDefault(true);
+        localized(config.getAttributeConsumingServiceName(), locale,
+                (language, value) -> service.addServiceName(name(language, value)));
+        sp.addAttributeConsumerService(service);
+    }
+
+    private static void localized(String values, String defaultLocale, BiConsumer<String, String> consumer) {
+        if (isBlank(values)) {
+            return;
+        }
+        for (String item : values.split(",")) {
+            String[] parts = item.split("\\|", 2);
+            String locale = parts.length == 2 ? parts[0].trim() : defaultLocale;
+            String value = parts[parts.length - 1].trim();
+            if (isNotBlank(locale) && !value.isEmpty()) {
+                consumer.accept(locale, value);
+            }
+        }
+    }
+
+    private static LocalizedNameType name(String language, String value) {
+        LocalizedNameType name = new LocalizedNameType(language);
+        name.setValue(value);
+        return name;
+    }
+
+    void addOrganizationAndContacts(EntityDescriptorType descriptor, SpidIdentityProviderConfig config)
+            throws ConfigurationException {
+        if (isBlank(config.getOrganizationNames()) && isBlank(config.getOrganizationDisplayNames())
+                && isBlank(config.getOrganizationUrls())) {
+            return;
+        }
+
+        OrganizationType organization = new OrganizationType();
+        localized(config.getOrganizationNames(), null,
+                (locale, value) -> organization.addOrganizationName(name(locale, value)));
+        localized(config.getOrganizationDisplayNames(), null,
+                (locale, value) -> organization.addOrganizationDisplayName(name(locale, value)));
+        localized(config.getOrganizationUrls(), null, (locale, value) -> {
+            try {
+                LocalizedURIType url = new LocalizedURIType(locale);
+                url.setValue(new URI(value));
+                organization.addOrganizationURL(url);
+            } catch (URISyntaxException e) {
+                logger.warn("Ignoring malformed organization URL in SPID metadata");
+            }
+        });
+        descriptor.setOrganization(organization);
+
+        ContactType other = contact(ContactTypeType.OTHER, config.getOtherContactCompany(),
+                config.getOtherContactEmail(), config.getOtherContactPhone());
+        if (other != null) {
+            ExtensionsType extensions = new ExtensionsType();
+            Document document = DocumentUtil.createDocument();
+            if (config.isSpPrivate()) {
+                if (isNotBlank(config.getVatNumber())) {
+                    extensions.addExtension(spidElement(document, "VATNumber", config.getVatNumber()));
+                }
+                if (isNotBlank(config.getFiscalCode())) {
+                    extensions.addExtension(spidElement(document, "FiscalCode", config.getFiscalCode()));
+                }
+                extensions.addExtension(spidElement(document, "Private", null));
+            } else {
+                if (isNotBlank(config.getIpaCode())) {
+                    extensions.addExtension(spidElement(document, "IPACode", config.getIpaCode()));
+                }
+                extensions.addExtension(spidElement(document, "Public", null));
+            }
+            other.setExtensions(extensions);
+            descriptor.addContactPerson(other);
+        }
+
+        ContactType billing = contact(ContactTypeType.BILLING, config.getBillingContactCompany(),
+                config.getBillingContactEmail(), config.getBillingContactPhone());
+        if (billing != null) {
+            addCessionarioCommittente(billing, config);
+            addTerzoIntermediarioSoggettoEmittente(billing, config);
+            descriptor.addContactPerson(billing);
+        }
+    }
+
+    private static ContactType contact(ContactTypeType type, String company, String email, String phone) {
+        if (isBlank(company) && isBlank(email) && isBlank(phone)) {
+            return null;
+        }
+        ContactType contact = new ContactType(type);
+        if (isNotBlank(company)) {
+            contact.setCompany(company);
+        }
+        if (isNotBlank(email)) {
+            contact.addEmailAddress(email);
+        }
+        if (isNotBlank(phone)) {
+            contact.addTelephone(phone);
+        }
+        return contact;
+    }
+
+    private static Element spidElement(Document document, String name, String value) {
+        Element element = document.createElementNS(SPID_METADATA_EXTENSIONS_NS, "spid:" + name);
+        element.setAttributeNS(XMLNS_NS, "xmlns:spid", SPID_METADATA_EXTENSIONS_NS);
+        element.setTextContent(value);
+        return element;
+    }
 
     /**
      * <p>
@@ -34,7 +145,7 @@ public class SpidSPMetadataResourceHelper {
      * 
      * 
      * <pre>
-     * &lt;md:Extensions xmlns:fpa="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2">
+     * &lt;md:Extensions xmlns:fpa="https://spid.gov.it/invoicing-extensions">
      *  &lt;fpa:CessionarioCommittente>
      *    &lt;fpa:DatiAnagrafici>
      *      &lt;fpa:IdFiscaleIVA>
@@ -45,13 +156,10 @@ public class SpidSPMetadataResourceHelper {
      *          RSSMRA80A01H501U
      *      &lt;/fpa:CodiceFiscale>
      *      &lt;fpa:Anagrafica>
-     *         &lt;fpa:Denominazione>
-     *           Azienda_Destinataria_Fatturazione
-     *         &lt;/fpa:Denominazione>
      *         &lt;fpa:Nome>Mario&lt;/fpa:Nome>
      *         &lt;fpa:Cognome>Rossi&lt;/fpa:Cognome>
      *         &lt;fpa:Titolo>Doctor&lt;/fpa:Titolo>
-     *         &lt;fpa:CodiceEORI>IT01234567890&lt;/fpa:CodiceEORI>
+     *         &lt;fpa:CodEORI>IT01234567890&lt;/fpa:CodEORI>
      *      &lt;/fpa:Anagrafica>
      *    &lt;/fpa:DatiAnagrafici>
      *    &lt;fpa:Sede>
@@ -89,15 +197,13 @@ public class SpidSPMetadataResourceHelper {
         // Create the DatiAnagrafici element
         Element datiAnagrafici = createFPAElement("fpa:DatiAnagrafici", document);
         cessionarioCommittenteExtension.appendChild(datiAnagrafici);
-        // Create the IdFiscaleIVA element
-        Element idFiscaleIVA = createFPAElement("fpa:IdFiscaleIVA", document);
-        datiAnagrafici.appendChild(idFiscaleIVA);
-        // Create the IdPaese element and set its text content
-        Element idPaese = createFPAElement("fpa:IdPaese", document, config.getBillingIdPaese());
-        // Create the IdCodice element and set its text content
-        Element idCodice = createFPAElement("fpa:IdCodice", document, config.getBillingIdCodice());
-        idFiscaleIVA.appendChild(idPaese);
-        idFiscaleIVA.appendChild(idCodice);
+        // Avviso 29 accepts a fiscal code alone, without an empty VAT identifier.
+        if (isNotBlank(config.getBillingIdPaese()) && isNotBlank(config.getBillingIdCodice())) {
+            Element vat = createFPAElement("fpa:IdFiscaleIVA", document);
+            vat.appendChild(createFPAElement("fpa:IdPaese", document, config.getBillingIdPaese()));
+            vat.appendChild(createFPAElement("fpa:IdCodice", document, config.getBillingIdCodice()));
+            datiAnagrafici.appendChild(vat);
+        }
         if (isNotBlank(config.getBillingCodiceFiscale())) {
             // Create the CodiceFiscale element
             Element codiceFiscale = createFPAElement("fpa:CodiceFiscale", document);
@@ -109,27 +215,13 @@ public class SpidSPMetadataResourceHelper {
         Element anagrafica = createFPAElement("fpa:Anagrafica", document);
         datiAnagrafici.appendChild(anagrafica);
 
-        /*
-         * The logic says that you MUST have one between "Denominazione" element
-         * or both "Nome" and "Cognome". This logic here is not explicitly enforced.
-         */
+        // The schema treats a business name and a person's first/last names as alternatives.
         if (isNotBlank(config.getBillingAnagraficaDenominazione())) {
-            // Create the Denominazione element and set its text content
-            Element denominazione = createFPAElement("fpa:Denominazione", document);
-            denominazione.setTextContent(config.getBillingAnagraficaDenominazione());
-            anagrafica.appendChild(denominazione);
-        }
-        if (isNotBlank(config.getBillingAnagraficaNome())) {
-            // Create the Nome element and set its text content
-            Element nome = createFPAElement("fpa:Nome", document);
-            nome.setTextContent(config.getBillingAnagraficaNome());
-            anagrafica.appendChild(nome);
-        }
-        if (isNotBlank(config.getBillingAnagraficaCognome())) {
-            // Create the Cognome element and set its text content
-            Element cognome = createFPAElement("fpa:Cognome", document);
-            cognome.setTextContent(config.getBillingAnagraficaCognome());
-            anagrafica.appendChild(cognome);
+            anagrafica.appendChild(createFPAElement("fpa:Denominazione", document,
+                    config.getBillingAnagraficaDenominazione()));
+        } else {
+            anagrafica.appendChild(createFPAElement("fpa:Nome", document, config.getBillingAnagraficaNome()));
+            anagrafica.appendChild(createFPAElement("fpa:Cognome", document, config.getBillingAnagraficaCognome()));
         }
         if (isNotBlank(config.getBillingAnagraficaTitolo())) {
             // Create the Titolo element and set its text content
@@ -138,8 +230,8 @@ public class SpidSPMetadataResourceHelper {
             anagrafica.appendChild(titolo);
         }
         if (isNotBlank(config.getBillingAnagraficaCodiceEORI())) {
-            // Create the CodiceEORI element and set its text content
-            Element codiceEORI = createFPAElement("fpa:CodiceEORI", document);
+            // Create the CodEORI element and set its text content
+            Element codiceEORI = createFPAElement("fpa:CodEORI", document);
             codiceEORI.setTextContent(config.getBillingAnagraficaCodiceEORI());
             anagrafica.appendChild(codiceEORI);
         }
@@ -184,7 +276,7 @@ public class SpidSPMetadataResourceHelper {
      * 
      * 
      * <pre>
-     * &lt;md:Extensions xmlns:fpa="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2">
+     * &lt;md:Extensions xmlns:fpa="https://spid.gov.it/invoicing-extensions">
      *   &lt;fpa:TerzoIntermediarioSoggettoEmittente>
      *         terzo_intermediario_soggetto_emittente
      *   &lt;/fpa:TerzoIntermediarioSoggettoEmittente>
