@@ -1,47 +1,69 @@
-# This workflow will build a Java project with Maven
-# For more information see: https://help.github.com/actions/language-and-framework-guides/building-and-testing-java-with-maven
-
-name: Java CI with Maven
+name: SPID provider CI
 
 on:
   push:
-    branches: [ main ]
-    tags: '*'
+    branches: [master, main]
+    tags: ['*']
   pull_request:
-    branches: [ main ]
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    name: Build
     runs-on: ubuntu-latest
-
+    timeout-minutes: 25
     steps:
-    - uses: actions/checkout@v2
-
-    - name: Set up JDK 1.8
-      uses: actions/setup-java@v1
-      with:
-        java-version: 1.8
-
-    - name: Cache Maven packages
-      uses: actions/cache@v2
-      with:
-        path: ~/.m2
-        key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
-        restore-keys: ${{ runner.os }}-m2
-
-    - name: Build with Maven
-      run: mvn --batch-mode --update-snapshots package
-
-    - uses: actions/upload-artifact@v2
-      with:
-        name: spid-provider.jar
-        path: target/spid-provider.jar
-
-    - name: Release
-      uses: softprops/action-gh-release@v1
-      if: startsWith(github.ref, 'refs/tags/')
-      with:
-        files: target/spid-provider.jar
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Check that the wrapper rejects a mismatched distribution checksum
+        run: python3 -B tests/check-wrapper.py
+      - run: ./mvnw --batch-mode --no-transfer-progress clean verify
+      - name: Test the SPID realm migration checks
+        run: python3 -B -m unittest discover -s tests/migration -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/integration/console/package-lock.json
+      - run: npm ci --ignore-scripts --prefix tests/integration/console
+      - run: google-chrome --version
+      - name: Test AgID SP conformance, demo login and admin console on RHBK
+        run: tests/integration/run.sh --console
+      - name: Summarize SP conformance
+        if: always() && hashFiles('target/agid/summary.md') != ''
+        run: cat target/agid/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Save conformance results and masked console screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spid-test-results
+          path: |
+            target/agid/results.json
+            target/agid/summary.md
+            target/console/*.png
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spid-provider
+          path: target/spid-provider.jar
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: spid-provider
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: spid-provider.jar
