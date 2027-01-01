@@ -313,10 +313,22 @@ public class SpidIdentityProviderFactoryTest {
     }
 
     @Test
-    public void exposesExistingConfigurationKeysToTheAdminConsole() throws Exception {
-        var properties = factory.getConfigProperties().stream()
+    public void separatesNativeSamlFieldsFromLegacyProperties() throws Exception {
+        var nativeFields = factory.getConfigProperties().stream()
                 .collect(Collectors.toMap(ProviderConfigProperty::getName, Function.identity()));
-        assertEquals("spid", factory.getId());
+        assertEquals("saml-spid", factory.getId());
+        assertEquals(ProviderConfigProperty.FILE_TYPE, nativeFields.get("spidIdpMetadata").getType());
+        var legacy = new LegacySpidIdentityProviderFactory();
+        assertEquals("spid", legacy.getId());
+        assertEquals("SAML-SPID", factory.getName());
+        assertEquals("SPID (deprecated)", legacy.getName());
+        var properties = legacy.getConfigProperties().stream()
+                .collect(Collectors.toMap(ProviderConfigProperty::getName, Function.identity()));
+        assertFalse(properties.containsKey("spidIdpMetadata"));
+        for (var field : legacy.samlProperties()) {
+            assertFalse(field.getName(), nativeFields.containsKey(field.getName()));
+        }
+        assertEquals(factory.parseConfig(null, METADATA), legacy.parseConfig(null, METADATA));
         assertEquals("fiscalNumber", properties.get("principalAttribute").getDefaultValue());
         assertEquals("true", properties.get("validateSignature").getDefaultValue());
         assertEquals(List.of("RSA_SHA256", "RSA_SHA512"), properties.get("signatureAlgorithm").getOptions());
@@ -328,6 +340,7 @@ public class SpidIdentityProviderFactoryTest {
         for (var field : SpidIdentityProviderConfig.class.getDeclaredFields()) {
             if (field.getType() == String.class) {
                 assertTrue(field.getName(), properties.containsKey(field.get(null)));
+                assertTrue(field.getName(), nativeFields.containsKey(field.get(null)));
             }
         }
         var config = new SpidIdentityProviderConfig(imported());
@@ -337,5 +350,50 @@ public class SpidIdentityProviderFactoryTest {
         assertEquals("true", config.getConfig().get("otherContactIsSpPrivate"));
         assertEquals("IT123", config.getConfig().get("billingAnagraficaCodiceEORI"));
         assertArrayEquals(new String[]{"Y2VydA==", "bmV4dA=="}, config.getSigningCertificates());
+    }
+
+    private SpidIdentityProviderConfig upload(String xml) {
+        var config = factory.createConfig();
+        config.setProviderId(factory.getId());
+        config.setEnabled(true);
+        config.getConfig().put("spidIdpMetadata", xml);
+        return config;
+    }
+
+    @Test
+    public void nativeCreationConsumesMetadataAndRequiresExplicitActivation() {
+        var config = upload(METADATA);
+        config.setOrganizationNames("it|Comune");
+        config.getConfig().put("clientId", "unused");
+        config.getConfig().put("clientSecret", "unused");
+        config.validate(realm);
+        assertFalse(config.isEnabled());
+        for (String key : List.of("clientId", "clientSecret", "spidIdpMetadata")) {
+            assertFalse(key, config.getConfig().containsKey(key));
+        }
+        assertEquals("it|Comune", config.getOrganizationNames());
+        assertEquals("https://idp.example.org/login", config.getSingleSignOnServiceUrl());
+        assertEquals("[]", config.getAuthnContextDeclRefs());
+        assertEquals(Integer.valueOf(1), config.getAttributeConsumingServiceIndex());
+        config.setEnabled(true);
+        config.validate(realm);
+        assertTrue(config.isEnabled());
+        assertEquals(SpidIdentityProviderConfig.LEVELS.get(1), config.requestedLevel());
+        config.setValidateSignature(false);
+        assertThrows(IllegalArgumentException.class, () -> config.validate(realm));
+    }
+
+    @Test
+    public void rejectsInvalidMetadataOrReplacingAnExistingConnectionFromTheCreationField() {
+        for (String xml : List.of("<other/>", METADATA.replace("Y2VydA==", ""),
+                METADATA.replace("https://idp.example.org/login", "http://idp.example.org/login"))) {
+            assertThrows(IllegalArgumentException.class, () -> upload(xml).validate(realm));
+        }
+        var existing = upload(METADATA);
+        existing.setInternalId("existing-id");
+        assertThrows(IllegalArgumentException.class, () -> existing.validate(realm));
+        var legacy = upload(METADATA);
+        legacy.setProviderId("spid");
+        assertThrows(IllegalArgumentException.class, () -> legacy.validate(realm));
     }
 }

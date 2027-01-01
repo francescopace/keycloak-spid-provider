@@ -122,6 +122,7 @@ public class SpidMetadataExporterTest {
     @Test
     public void realmUsesFirstEnabledSpidAliasAndPerProviderBindings() throws Exception {
         var first = provider("b");
+        first.setProviderId("spid");
         first.setEntityId("https://sp.example.org");
         first.setPostBindingAuthnRequest(false);
         first.setPostBindingLogout(false);

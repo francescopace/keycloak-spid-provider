@@ -22,7 +22,8 @@ import org.keycloak.broker.spid.SpidIdentityProviderFactory;
 
 public class SpidUserAttributeMapper extends UserAttributeMapper {
 
-    public static final String[] COMPATIBLE_PROVIDERS = {SpidIdentityProviderFactory.PROVIDER_ID};
+    public static final String[] COMPATIBLE_PROVIDERS =
+            SpidIdentityProviderFactory.PROVIDER_IDS.toArray(String[]::new);
 
     public static final String PROVIDER_ID = "spid-user-attribute-idp-mapper";
 

@@ -25,7 +25,7 @@
     {
       "alias": "infocertid",
       "displayName": "InfoCert ID",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -60,7 +60,7 @@
     {
       "alias": "arubaid",
       "displayName": "Aruba ID",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -95,7 +95,7 @@
     {
       "alias": "namirialid",
       "displayName": "Namirial ID",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -130,7 +130,7 @@
     {
       "alias": "teamsystemid",
       "displayName": "TeamSystem ID",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -165,7 +165,7 @@
     {
       "alias": "lepidaid",
       "displayName": "Lepida ID",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -200,7 +200,7 @@
     {
       "alias": "etnaid",
       "displayName": "Etna ID",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -235,7 +235,7 @@
     {
       "alias": "posteid",
       "displayName": "Poste ID",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -270,7 +270,7 @@
     {
       "alias": "sielteid",
       "displayName": "Sielte ID",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -305,7 +305,7 @@
     {
       "alias": "spiditaliaid",
       "displayName": "SPIDItalia Register.it",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -341,7 +341,7 @@
     {
       "alias": "timid",
       "displayName": "Tim ID",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -377,7 +377,7 @@
     {
       "alias": "infocamereid",
       "displayName": "Infocamere ID",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -413,7 +413,7 @@
     {
       "alias": "spidtestidp",
       "displayName": "SPID SAML Check",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -448,7 +448,7 @@
     {
       "alias": "intesigroupid",
       "displayName": "Intesi Group",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,
@@ -484,7 +484,7 @@
     {
       "alias": "privatespid",
       "displayName": "SPID SAML Check (private SP)",
-      "providerId": "spid",
+      "providerId": "saml-spid",
       "enabled": false,
       "trustEmail": false,
       "storeToken": false,

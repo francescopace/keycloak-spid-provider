@@ -67,7 +67,7 @@ public class SpidSpMetadataResourceProvider implements RealmResourceProvider {
     static List<SpidIdentityProviderConfig> enabledProviders(Stream<IdentityProviderModel> models, String realmIssuer) {
         // The first alias owns the shared SP data and its attribute mappers.
         var providers = models.filter(IdentityProviderModel::isEnabled)
-                .filter(model -> SpidIdentityProviderFactory.PROVIDER_ID.equals(model.getProviderId()))
+                .filter(model -> SpidIdentityProviderFactory.PROVIDER_IDS.contains(model.getProviderId()))
                 .sorted(Comparator.comparing(IdentityProviderModel::getAlias))
                 .map(SpidIdentityProviderConfig::new)
                 .toList();

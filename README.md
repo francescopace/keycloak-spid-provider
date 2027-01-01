@@ -1,386 +1,403 @@
 # keycloak-spid-provider
 
-Italian SPID authentication provider for Keycloak v.22.0+ (https://www.keycloak.org/)
+Italian SPID identity broker for **Red Hat build of Keycloak 26.6.10** on Java 21.
+The provider uses the SAML broker shipped with the server and adds SPID request qualifiers,
+response checks, fiscal number mapping and service provider metadata.
 
-This guide describe the steps required to successfully integrate a Keycloak environment with the SPID federation.
+## Build and test
 
-## Prerequisites
+Use JDK 21 and unzip. The Maven Wrapper 3.3.4 scripts verify the pinned SHA-256
+checksum when downloading Maven 3.9.15. They ignore any old wrapper JAR left in
+the checkout. Maven resolves the Red Hat artifacts from
+[Red Hat GA](https://maven.repository.redhat.com/ga/). The server provides the Keycloak libraries at runtime.
 
-- Keycloak full-working installation (version *22.0+*): the following instructions expect an environment variable named **$KC_HOME** to be set to the root directory of the Keycloak instance
-- a recent Docker (or podman) installation
-- JDK 17
-- Git
-
-## Install keycloak-spid-provider
-
-### Build the jar file
-
-Clone this git repository and build it using Maven Wrapper:
-
-```shell
-$ git clone https://github.com/redhat-italy/keycloak-spid-provider.git
-$ cd keycloak-spid-provider
-$ ./mvnw clean package
+```sh
+./mvnw clean verify
 ```
 
-After a successful build you will find the `spid-provider.jar` jar file in the `target` directory.
+## Deploy on Red Hat build of Keycloak
 
-### Add provider to Keycloak
+Stop the server before replacing providers. Copy the JAR into the distribution and run the
+build with the same build-time options as the target environment. For a container, do
+this in the image build before starting any replicas.
 
-Shutdown the Keycloak server (if running).
-
-Copy the jar file into Keycloak `providers` directory.  
-
-```shell
-$ cp target/spid-provider.jar $KC_HOME/providers/
-```
-Link the provider to the current KeyCloak installation using the `build` option:
-
-```shell
-$ {KC_HOME}/bin/kc.sh build
-```
-You can check if the provider is installed correctly using the following command:
-
-```shell
-$ {KC_HOME}/bin/kc.sh show-config
+```sh
+cp target/spid-provider.jar "$KC_HOME/providers/"
+"$KC_HOME/bin/kc.sh" build
 ```
 
-You should expect an output similar to this one:
+For the optional SPID-only login page, install a fresh copy of the theme. Move any existing
+copy outside the themes directory first. Old template overrides interfere with the new
+`keycloak.v2` parent.
 
-```
-Current Mode: development
-Current Configuration:
-	kc.cache =  local (PersistedConfigSource)
-	kc.config.built =  true (SysPropConfigSource)
-	kc.db =  dev-file (PersistedConfigSource)
-
-... content omitted ...
-
-	kc.provider.file.spid-provider.jar.last-modified =  1712329291489 (PersistedConfigSource)
-
-... content omitted ...
-
+```sh
+cp -R theme/keycloak-spid-only "$KC_HOME/themes/"
 ```
 
-Copy the custom theme (`keycloak-spid-only`) into Keycloak `themes` directory in order to enable the standard SPID login button in the login page.
+Start the configured server with `"$KC_HOME/bin/kc.sh" start --optimized`. Enable the
+`keycloak-spid-only` login theme under **Realm settings → Themes** after configuring
+a working provider. The theme displays the enabled SPID providers exposed on the login
+page. Keep an independent administrative login available.
 
-```shell
-$ cp -r theme/keycloak-spid-only $KC_HOME/themes
+## Migrating an existing deployment
+
+1. Follow the [Red Hat migration guide](https://docs.redhat.com/en/documentation/red_hat_build_of_keycloak/26.6/html-single/migration_guide/index)
+   for the source distribution and the [upgrade guide](https://docs.redhat.com/en/documentation/red_hat_build_of_keycloak/26.6/html-single/upgrading_guide/index)
+   for the target. Rehearse on a copy of the database. Back up the database, keys, deployment,
+   configuration, themes and existing SP metadata before cutover.
+2. Install the matching server and provider together. Changing the Maven version alone
+   leaves the running server unchanged. Remove the old provider from the deployment.
+   Preserve the provider ID, each IdP alias and the existing mapper IDs. Both
+   `spid` and `saml-spid` work in the same realm. The upgrade keeps existing
+   federated user links and does not rewrite provider IDs. Review the username
+   targets, especially on deployments upgraded from Keycloak 24. If you also want
+   the native SAML editor, [convert the provider IDs separately](#switch-existing-connections-to-saml-spid).
+3. Preserve the public hostname and paths registered with the federation. The default
+   Quarkus base path is `/`. If existing endpoints include `/auth`, configure
+   `KC_HTTP_RELATIVE_PATH=/auth` consistently or coordinate the URL change with the IdPs.
+4. Run the [offline checks](#check-a-realm-export) for **every** realm. Refresh certificates,
+   verify the SP and IdP entity IDs, ensure signature checks are enabled and confirm the
+   requested SPID level for each provider. Review any automatic account linking and reset flows.
+   The new realm template does not change existing realms.
+5. Compare the signed metadata with the registered version, including every ACS index,
+   binding, certificate, attribute, contact and organization. The aggregate descriptor
+   uses alphabetical alias order, so deployments that used `guiOrder` may need to
+   register updated ACS indexes. For private SPs the billing
+   extension now uses `https://spid.gov.it/invoicing-extensions` and `CodEORI`.
+   Test a new user, a returning user, account linking, invalid responses and logout
+   in staging. Run the required AgID validation cases before going live.
+   Some malformed or invalid messages now reach a
+   native Keycloak error page before the SPID-specific checks.
+6. Stop the old nodes for the final migration. To roll back after a database migration,
+   stop the new nodes and restore the matching pre-upgrade database, distribution, keys
+   and provider together. Do not start an old server against an upgraded schema.
+
+### Check a realm export
+
+Run the [migration check](docs/check-spid-migration.py) locally on a single realm export.
+Keep the export private. The script reads a file or standard input, lists affected aliases
+and field names, and leaves the export unchanged.
+
+```sh
+python3 docs/check-spid-migration.py /path/to/realm-export.json
 ```
 
-## Start keycloak in dev mode 
+Exit codes are 0 for no blocking issues, 1 for invalid enabled SPID providers and 2 for
+unreadable or malformed input. Review warnings even when the command succeeds. Verify
+certificate validity, realm keys and existing user links separately in staging.
 
-In order to start Keycloak server in `dev` mode you should execute this command :
+* Use the same SP `entityId` for all enabled SPID aliases. Check older exports
+  for IdP identifiers copied into this field. Each IdP has its own `idpEntityId`
+  and must have a nonblank `singleSignOnServiceUrl` from its trusted metadata.
+  An omitted or empty SP ID uses the public realm issuer. A value consisting
+  only of whitespace is invalid. The preflight rejects
+  conflicting explicit values and warns when only some aliases have an explicit
+  ID. Keycloak can resolve the public URL and checks the effective values at export.
+* Select exactly one SPID level per provider. Remove any legacy
+  `authnContextDeclRefs` entries. The SPID level uses a class reference and cannot
+  be combined with a declaration reference. Review legacy level lists, `better`
+  and `maximum` against the assurance policy before choosing `exact` or `minimum`.
+  For L2 or higher, use L2 with `minimum`. This also accepts L3. Enable `forceAuthn`
+  for L2 and L3. Empty declaration references are normalized to `[]`.
+* Synchronize the server and IdP clocks. `allowedClockSkew` only affects the
+  native SAML broker. The additional SPID checks still enforce the issue time,
+  validity interval and expiration without a tolerance.
+* Check the signing certificates and all four signature flags listed below.
+  Remove blank entries from `signingCertificate`, including leading or repeated
+  commas inside a rollover list. Surrounding whitespace and a trailing comma
+  after a valid certificate are accepted by the broker.
+  For `signatureAlgorithm`, use `RSA_SHA256` (the default when omitted) or
+  `RSA_SHA512`. Replace legacy values such as `RSA_SHA1` before enabling the alias.
+* Set `nameIDPolicyFormat` to `urn:oasis:names:tc:SAML:2.0:nameid-format:transient`.
+  Select `ATTRIBUTE` or `FRIENDLY_ATTRIBUTE` and set `principalAttribute` to the
+  corresponding name from the IdP. Verify the attribute is present on every login.
+* Check the registered attribute consuming service index. The REST importer and
+  existing configurations without an index default to 1. Explicit indexes from 0 to
+  65535 are preserved. All enabled aliases must resolve to the same index. For example,
+  if one alias uses 7, set 7 explicitly on the others. A mismatch in either the
+  effective index or the SP entity ID makes the realm metadata endpoint return
+  HTTP 503. Individual descriptors remain available for diagnosis. This index
+  selects the requested attributes and is independent of the assertion consumer
+  endpoint index.
+* Correct invalid aliases before importing an export. RHBK can abort startup on a
+  failed import. If an incompatible enabled alias is already in the database, that
+  alias cannot authenticate or handle callbacks. The realm metadata endpoint returns
+  HTTP 503 to preserve registered ACS indexes. Keycloak can still close local sessions, but skips
+  remote logout for the invalid alias. Check the server log for the alias and cause.
+* For encrypted assertions, provision an active `ENC` key pair with a certificate for
+  each required algorithm. Older deployments reused a signing certificate. Compare
+  the new encryption certificate with the one held by each IdP and register the
+  updated metadata before switching traffic.
 
-```shell
-$ ${KC_HOME}/bin/kc.sh start-dev
+### Switch existing connections to `saml-spid`
+
+**Upgrade to RHBK 26 first.** Existing `spid` connections continue to work after
+the upgrade. This optional migration enables the native SAML editor for them.
+Keep the existing IDs during the upgrade and verify sign-in before proceeding.
+
+On import, RHBK 24 [assigns new mapper UUIDs](https://github.com/keycloak/keycloak/blob/24.0.3/model/jpa/src/main/java/org/keycloak/models/jpa/RealmAdapter.java#L1407-L1416)
+even for an unchanged export. Automation that references those UUIDs can then
+fail. RHBK 26.6.10 [keeps the IDs supplied in the export](https://github.com/keycloak/keycloak/blob/26.6.10/model/jpa/src/main/java/org/keycloak/models/jpa/JpaIdentityProviderStorageProvider.java#L377-L386).
+
+RHBK 26.6.10 [rejects provider ID changes through Admin REST](https://github.com/keycloak/keycloak/blob/26.6.10/services/src/main/java/org/keycloak/services/resources/admin/IdentityProviderResource.java#L206-L212).
+The [offline converter](docs/migrate-spid-provider-id.py) requires Python 3.10+
+and changes only `identityProviders[].providerId` from `spid` to `saml-spid`,
+including disabled connections. It preserves mapper definitions and copies user
+files byte for byte. Federated links and mappers refer to the IdP alias, so even
+an alias named `spid` stays `spid`.
+
+1. Rehearse on a copy of the upgraded database. Back up the database and keys,
+   record user IDs, federated links and mapper settings, then stop all source nodes.
+   Follow the [Red Hat CLI export guide](https://docs.redhat.com/en/documentation/red_hat_build_of_keycloak/26.6/html/server_configuration_guide/importexport-).
+   Use a new private directory outside the repository. Exports contain credentials
+   and keys. The Admin Console partial export omits data needed for this operation.
+   Replace `example` with the realm name.
+
+   ```sh
+   umask 077
+   "$KC_HOME/bin/kc.sh" export --dir /secure/source --realm example --users different_files
+   python3 docs/check-spid-migration.py /secure/source/example-realm.json
+   python3 docs/migrate-spid-provider-id.py /secure/source
+   ```
+
+2. Resolve any blocking checks and compare the dry-run counts with the source.
+   Supply the independently verified total of `users` and `federatedUsers` records
+   across all files (42 in this example). A federated identity link does not count
+   as an additional user. The converter requires at least one user record, a single
+   realm and a new output directory. It leaves the original export untouched.
+   If it reports masked data, check the source for placeholder secrets such as
+   `**********` in clients created from older templates. Resolve them at the
+   source and repeat the CLI export.
+
+   ```sh
+   python3 docs/migrate-spid-provider-id.py /secure/source --expected-users 42 --output /secure/converted
+   ```
+
+3. On a **separate, stopped RHBK 26.6.10 instance with an empty database**,
+   install the same provider and import the converted directory. Verify the target
+   database settings first. With `--override=false`, an existing realm is skipped.
+
+   ```sh
+   "$KC_HOME/bin/kc.sh" import --dir /secure/converted --override=false
+   ```
+
+4. Start the target instance. Before switching traffic or signing in through SPID,
+   compare user IDs, federated identities, mapper UUIDs and settings, keys and
+   signed SP metadata with the source. Check the same OIDC `sub` on
+   repeat login and confirm that no duplicate account appears. Verify external
+   user stores separately. RHBK can fill in missing SAML defaults on import.
+   Keep the source database intact for rollback and securely dispose of exports
+   after verification. CLI exports exclude sessions, event history, workflow state
+   and token revocations. Plan for reauthentication and review token validity.
+
+## Configure a realm
+
+For a **new** realm, [realm-export.json](docs/template-realm/realm-export.json) provides
+14 disabled `saml-spid` provider examples and their mappers. It includes a user profile with optional
+local email and two SPID attributes that users cannot edit. The historical aliases are
+examples, not a current federation registry. Configure each IdP with verified metadata
+and replace the example SP details before enabling it. The template uses Keycloak's
+default first broker login flow and contains no trusted certificates or automatic account
+linking. Do not import it over a production realm.
+
+### Add one disabled provider to an existing realm
+
+Preview an alias from the template with [configure.py](spid-providers/configure.py).
+The script prints the proposed JSON by default. Run `--help` for the available aliases
+and attributes. The `privatespid` example contains fictitious billing details for
+a private service provider. Replace these details before use.
+
+```sh
+python3 spid-providers/configure.py --realm demo --alias intesigroupid
 ```
 
-The bind address is set to *0.0.0.0* to listen on any interface, in order to relax any network configuration issue.
-During Keycloak bootstrap you should see log entries like the following:
+To create the provider, authenticate the Admin CLI against the intended server using
+`kcadm.sh config credentials`. Check the server, realm and account before running
+`--apply`. Use `--config /path/to/kcadm.config` to select a specific CLI session.
 
-```
-Updating the configuration and installing your custom providers, if any. Please wait.
-2024-04-05 17:56:54,455 INFO  [io.quarkus.deployment.QuarkusAugmentor] (main) Quarkus augmentation completed in 5404ms
-... output omitted ...
-2024-04-05 17:56:59,559 INFO  [io.quarkus] (main) Keycloak 22.0.8.redhat-00001 on JVM (powered by Quarkus 3.2.9.Final-redhat-00002) started in 4.989s. Listening on: http://0.0.0.0:8080
-2024-04-05 17:56:59,560 INFO  [io.quarkus] (main) Profile dev activated. 
-2024-04-05 17:56:59,560 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, hibernate-orm, jdbc-h2, jdbc-mariadb, jdbc-mssql, jdbc-mysql, jdbc-oracle, jdbc-postgresql, keycloak, micrometer, narayana-jta, reactive-routes, resteasy, resteasy-jackson, smallrye-context-propagation, smallrye-health, vertx]
-2024-04-05 17:56:59,563 WARN  [org.keycloak.quarkus.runtime.KeycloakMain] (main) Running the server in development mode. DO NOT use this configuration in production.
-
+```sh
+KCADM="$KC_HOME/bin/kcadm.sh" python3 spid-providers/configure.py \
+  --realm demo --alias intesigroupid --apply
 ```
 
-If you need to start KeyCloak listening on another port use the `--http-port <port_number>` command argument.  
-
-The SPID custom provider has been correctly deployed and to verify that the module is correctly available and active, you can open the Keycloak admin console and access the **Identity Providers** section, choose the **Add provider** dropdown, and you should find the **SPID** entry.
-
-## Repeated deployments and cache
-
-When starting Keycloak with the `start-dev` command line, themes resources are **not** cached. 
-
-Then restart Keycloak, and it will reload the new resources from the jar package.
-Make sure you also cleared your browser caches (or use *incognito mode*) when verifying the correct deployment. After the first reload you can turn back on the caches and restart Keycloak again (if required).
-
-
-## Install and configure the local SPID SAML Check docker environment
-
-The *SPID SAML Check docker environment* ([https://github.com/italia/spid-saml-check](https://github.com/italia/spid-saml-check)) is a Docker environment that "emulates" the online SPID Test IdP ([https://demo.spid.gov.it](https://demo.spid.gov.it)).
-
-*SPID SAML Check* is an application suite that provider some tools for Service Providers, useful for inspecting requests shipped to an Identity Provider, checking metadata compliance and sending custom responses back to Service Provider.
-It includes:
-
-- [spid-sp-test](https://github.com/italia/spid-sp-test) to check the SPID specifications compliance (command line executable tests)
-- a web application (*spid-validator*) that provides an easy-to-use interface for testing success and error scenarios
-- a web application (*spid-demo*) that acts as a test IdP for demo purpose
-
-You can run the official image hosted on docker hub with docker or podman
-
-```shell
-$ docker run --name spid-saml-check-idp-demo -it -p 8443:8443 italia/spid-saml-check:1.10.4
-```
-
-As an alternative you can clone the SPID SAML Check project repository and build a custom Docker image:
-
-```shell
-$ git clone https://github.com/italia/spid-saml-check.git
-$ cd spid-saml-check
-$ docker build -t italia/spid-saml-check .
-```
-
-Visit https://github.com/italia/spid-saml-check or follow the README.md in the repo for extra instructions to set up a container with the test environment.
-
-The web server of the SPID SAML Check docker environment is now available at [https://localhost:8843](https://localhost:8080).
-
-### Configure a custom host name inside the container
-
-Execute the following command in order to add a custom entry in the file hosts inside the container, in order to map it with the custom hostname `spidsp`. This should also be declared for the host machine running Keycloak.
-
-```shell
-docker exec spid-saml-check-idp-demo sh -c "cp -f /etc/hosts /tmp/hosts && sed -i 's/host\.docker\.internal/host\.docker\.internal spidsp/' /tmp/hosts && cp -f /tmp/hosts /etc/hosts"
-```
-If you are using podman replace `host.docker.internal` with `host.containers.internal` in the command above. 
-
-### Configure host for testing with demo platform
-
-Since you probably installed Keycloak on your local host, define a custom hostname (e.g. `spidsp`) for it to refer to that Keycloak instance (the service provider) instead of using `localhost`.
-
-```shell
-$ echo '127.0.0.1 spidsp' >> /etc/hosts
-```
-
-This way you can use URLs with `spidsp` as hostname inside the SPID SAML Check web interface (e.g. `http://spidsp:8080/realms/my-spid/spid-sp-metadata`), avoiding hostname mismatching errors.
-
-## Test Identity provider
-
-The test identity provider (SPID SAML Check) exposes two metadata: 
-
-- one can be used to test the login/logout functionality and exposes the descriptor at [https://spidsp:8443/demo/metadata.xml](https://localhost:8080/demo/metadata.xml). 
-- another one can be used to validate the service provider (Keycloak) metadata, requests and responses in order to pass all the checks required by AGID. It exposes the descriptor at [https://localhost:8080/metadata.xml](https://localhost:8080/metadata.xml)
-
-You will need these endpoints later to set up the Keycloak Identity Provider configurations.
-
-Use this hostname (e.g. `spidsp`) to connect to the Keycloak console, also while generating the xml metadata file/url.
-
-To stop the SPID SAML Check running container just kill the `docker run...` command with *CTRL+C* or, in another terminal, run `docker stop spid-saml-check-idp-demo`.
-
-## Setup Identity Provider(s)
-
-Come back to Keycloak admin console.
-
-Select the target realm (or create one if required).
-
-Select the *Realm Settings* item from the left menu, click on *Themes* tab and set `keycloak-spid-only` theme as *Login Theme*.
-
-The following instructions can be reused to define all the Identity Providers supported by SPID.
-
-### Set up a custom "First Broker Login" Authentication Flow
-
-This step is required because we want that if a user logs in with different identity providers (even different SPID authorized IDPs), they are all linked to the same Keycloak user account (if already existent, otherwise it gets created).
-
-However, even if the username is the same, Keycloak will trigger by default an "Existing Account Verification" step with link confirmation: since this is not desirable because we trust the information from SPID IdPs, we define a new *First Broker Login* Authentication Flow to automatically set the existing user.
-
- 1. In the Keycloak admin console, select the *Authentication* item from the left menu;
- 2. In the *Flows* tab, select *First Broker Login* and then click *Duplicate*; 
- 3. Set the name of the new flow to *First broker login SPID*;
- 4. In the newly created *First broker login SPID* set the *Requirement* column radio button of the *Review Profile (review profile config)* execution on *DISABLED*. This makes sure that at the first successful login the user will not be prompted to confirm his email address;
- 5. Search for the *First broker login SPID Handle Existing Account* hierarchy entry and click on the *Add Step* command on the right by pressing the "+" button; 
- 6. Choose the provider *Automatically Set Existing User* and click *Add*;
- 7. With the up/down arrows, move the new execution above the *Confirm Link Existing Account* entry and set it on *Required*;
- 8. Set the *Requirement* column radio button of the *Automatically Set Existing User* execution on *Required*;
- 9. Set both the *Confirm Link Existing Account* and the *First broker login SPID Account Verification Options* radio buttons on *Disabled*.
-
-The result should be something like this:
-
-![Auth Flow](docs/img/auth_flow_22.png)
-
-or this using the graph view:
-
-![Auth Flow as graph](docs/img/auth_flow_22_graph.png)
-
-
-### Identity Provider configuration
-
-**WARNING** In the version 22 of Keycloak you can't use the web interface to configure the providers. For now, you need to use the script [configure-sh](spid-providers/configure.sh) to create all the Italian providers with the mapping information.
-
-Since is not possible from the UI to compile the following properties, you can skip this section and Jump directly on the [Generating and configuring Service Provider metadata](#generating-and-configuring-service-provider-metadata) section. 
-
-1. Select the *Identity Providers* item from the left menu, click on *Add provider*, then select *SPID*;
-2. In the *Add Identity Provider* page, scroll to the bottom and set the *Import from URL* field to the provider metadata url endpoint (if the import from URL does not work, use wget to download the xml file and import it as file):
-   - for *SPID SAML Check Demo IDP* [https://spidsp:8443/demo/metadata.xml](https://localhost:8080/demo/metadata.xml)
-   - for *SPID SAML Check Validator IDP* [https://spidsp:8443/metadata.xml](https://localhost:8080/metadata.xml) 
-3. Click on the Import button.
-
-Most of the fields will be filled in automatically.
-
-Fill in the other fields as follows (leave the other fields as set by default).
-
-#### Main section
-- **Alias**: enter a name for the provider (it will be used as a URL component, so DO NOT enter space characters). In order to use the standard SPID Login button for tests, this field must be set to `spidtestidp`, otherwise apply the right changes to the custom theme.
-- **Display Name**: the name of the IDP (it will be the name of the login button on the Keycloak login page)
-- **Trust Email**: set to `ON`
-- **First Login Flow**: select `First broker login SPID` (defined in the previous section)
-- **Sync Mode**: select `force`
-
-
-#### SAML Config section
-- **Service Provider Entity ID**: `http://<keycloak-base-url>/realms/<your_realm_name>`
-- **Single Sign-On Service URL**: 
-- **NameID Policy Format**: set select box to `Transient`
-- **Principal Type**: set to `Attribute [Name]`
-- **Principal Attribute**: appears when *Principal Type* is set. Set it to `fiscalNumber`
-- **Want AuthnRequests Signed**: set to `ON`
-- **Want Assertions Signed**: set to `ON`
-- **SAML Signature Key Name**: set to `NONE`
-- **Force Authentication**: set to `ON`
-- **Validate Signature**: set to `ON`
-- **Sign Service Provider Metadata**: set to `ON`
-- **Attribute Consuming Service Index**: set to `1`. This corresponds to the index of the Attribute Consuming Service defined in your SP metadata - if you have more than one, you can change it to the value you need.
-The following attributes are used to automatically generate a SPID compliant SAML SP metadata document.  
-As the SPID SP metadata is actually the "union" of all the metadata for the different IdPs, you will only need to set those in the first SPID IdP in alphabetical order. The values for all the other providers will be ignored, so just leave them blank.
-
-- **Attribute Consuming Service Names**: comma separated list of localized service names. Each string should be entered in the format `<locale>|<text>` (e.g. `en|Online services,it|Servizi online`)
-- **Organization Names, Organization Display Names, Organization URLs**: Localized data for the organization, same format as above (e.g. `en|Online services,it|Servizi online` for both *Names* and *Display Names*, for `en|http://localhost:8080, it|http://localhost:8080` *URLs*)
-- **Private SP**: set to `ON` if your organization is a private entity, `OFF` if it is a Public Administration
-- **IPA Code** (Public SP only): Enter the IPA Code of the Public Administration
-- **VAT Number**, **Fiscal Code** (Private SP only): Enter the VAT Number and the Fiscal Code of the private entity
-- **Company Name (Other), Phone (Other), Email (Other)**: Technical contact info for the organization (any value is ok for testing purposes)
-- **Company Name (Billing), Phone (Billing), Email (Billing)** (Private SP only): Billing contact info for the organization (any value is ok for testing purposes). Leave the fields blank if the SP is a Public one.
-
-#### Requested AuthnContext Constraints section
-
-Here you can specify which SPID Level you want to request to the IdP:
-
-- **Comparison**: set to `Minimum` or `Exact` depending on your needs (usually set as `Exact`)
-- **AuthnContext ClassRefs**: enter - in order from the most preferred to the least preferred - one or more of the SPID Authentication Level classes. Valid values are:
-  - `https://www.spid.gov.it/SpidL1`
-  - `https://www.spid.gov.it/SpidL2` (usually set as unique value)
-  - `https://www.spid.gov.it/SpidL3`
-
-Save the configuration.
-
-![Example Config](docs/img/example_config.png)
-
-### Configure Identity Provider Mappers
-
-Click on the *Mappers* tab in the newly created *Identity Provider* configuration
-
-Set the *User Name attribute*, the *Basic attributes* and, if required, one or more attribute mappers among *Other attributes*.
-
-#### User Name attribute
-Click on the *Create* button and set the following attributes:
-
-| Name      | Mapper Type	                    | Template                  | Sync Mode | Target |
-|-----------|---------------------------------|---------------------------|-----------|--------|
-| User Name | SPID Username Template Importer | ${ATTRIBUTE.fiscalNumber} | inherit   | LOCAL  | 
-
-All SPID users will have their username set to their fiscalNumber (lowercased according to the Keycloak convention).
-
-#### Basic attributes
-First Name and Last Name are required to identify the user and should be always mapped to special Keycloak attributes. Define the following two required mappers:
-
-| Name       | Mapper Type             | Attribute Name | User Attribute Name | Sync Mode |
-|------------|-------------------------|----------------|---------------------|-----------|
-| First Name | SPID Attribute Importer | name           | firstName           | inherit   |
-| Last Name  | SPID Attribute Importer | familyName     | lastName            | inherit   |
-| Tax Id     | SPID Attribute Importer | fiscalNumber   | spid-fiscalNumber   | inherit   |
-| Email      | SPID Attribute Importer | email          | spid-email          | inherit   |
-
-> *NOTE**
-> 
-> Avoid mapping the email assertion to the basic email Keycloak attribute, in order to avoid dangerous security issue: users could trigger the *Forgot Password* flow, and set a local password for the SPID account. If this happens, you can't trust the user to have a valid SPID session.
-> 
-> It is much safer to map the email attribute to a SPID-specific attribute (e.g. spid-email) as described in the next paragraph.
-
-#### Other attributes
-
-All the other SPID attributes are optional and follow the same convention. Refer to the following table as a guide:
-
-| Name            | Mapper Type             | Attribute Name   | User Attribute Name   |
-|-----------------|-------------------------|------------------|-----------------------|
-| SPID Code       | SPID Attribute Importer | spidCode         | spid-spidCode         | 
-| Email           | SPID Attribute Importer | email            | spid-email            |
-| Tax Id          | SPID Attribute Importer | fiscalNumber     | spid-fiscalNumber     |
-| Gender          | SPID Attribute Importer | gender           | spid-gender           |
-| Date of Birth   | SPID Attribute Importer | dateOfBirth      | spid-dateOfBirth      |
-| Place of Birth  | SPID Attribute Importer | placeOfBirth     | spid-placeOfBirth     |
-| County of Birth | SPID Attribute Importer | countyOfBirth    | spid-countyOfBirth    |
-| Mobile Phone    | SPID Attribute Importer | mobilePhone      | spid-mobilePhone      |
-| Address         | SPID Attribute Importer | address          | spid-address          |
-| Digital Address | SPID Attribute Importer | digitalAddress   | spid-digitalAddress   |
-| Company Name    | SPID Attribute Importer | companyName      | spid-companyName      |
-| Company Address | SPID Attribute Importer | registeredOffice | spid-registeredOffice |
-| VAT Number      | SPID Attribute Importer | ivaCode          | spid-ivaCode          |
-
-![Example mandatory mappers](docs/img/example_mandatory_mappers.png)
-
-## Generating and configuring Service Provider metadata
-
-The SPID Service Provider metadata (xml) document has the following standard format:
-
- `http(s)://<host>:<port>/realms/<your_realm_name>/spid-sp-metadata` 
-
-In our case is: `http://spidsp:8080/realms/my-spid/spid-sp-metadata`
-
-> **NOTE**
-> 
-> All the "shared" data (*Organization* fields, *Company* fields, etc.) in the metadata is actually set by the first SPID IdP in gui order. Thus, there is no need to copy the same data in all the IdPs.
-> 
-> The attribute mappings in the AttributeConsumingService section are automatically populated from the configured Mappers for the first SPID IdPs in gui order.
-
-Configure the Service Provider Metadata in the *SPID SAML Check* tool as described in the README of the tool repo:
-
-Example:
-
-1. Connect to the *SPID SAML Check* tool at [https://spidsp:8443](https://localhost:8080), using `validator` as both username and password;
-2. Set the SP metadata xml url (`http(s)://<host>:<port>/realms/<your_realm_name>/spid-sp-metadata`) in the *Metadata URL* field and download it, clicking *Download*;
-
-## Testing login - logout
-
-Now you can try to log in using a configured client. For example, you could use the built-in *Account* client application.
-
-1. Browse to the Keycloak Account app: `http://<host>:<port>/realms/<your_realm_name>/account/`;
-2. The login page will appear with the standard SPID login button;
-3. Click that button and choose spid-saml-check entry;
-4. You should be redirected to the *SPID SAML Check* IDP login page;
-5. Enter any spid level 2 users found in https://spidsp:8443/demo/users (as of the time of writing you can use ada/password123);
-6. You should be redirected to the *Account* application page showing user data acquired from the IDP;
-7. Try to click the logout button to test also this flow.
-
-## Testing response code
-
-Set the configured SPID provider linked to https://spidsp:8443/metadata.xml as the first in gui order:
-
-![Gui Order](docs/img/gui_order.png)
-
-1. Browse http://spidsp:8080/realms/my-spid/account/#/
-2. Click Sign in selecting `SPID SAML Check (Public)` as a SPID provider
-3. Now you can check every response checking if the codes are working as espected
-
-![Response Check](docs/img/response_check.png)
-
+Creation stops if the alias exists. The script creates the disabled provider first,
+then its five standard mappers. A mapper error can leave a partially configured
+provider. Inspect it in the console before continuing. The script never updates
+or deletes a provider, changes the user profile or enables an alias.
+
+Request extra attributes only where needed. Repeat `--attribute` for each one,
+for example `--attribute dateOfBirth`. Add the corresponding managed user attributes
+(such as `spid-dateOfBirth`) to the realm profile with appropriate permissions.
+Keep the requested attributes consistent across aliases and review the signed metadata.
+
+### Configure a provider in the console
+
+For new connections, choose **SAML-SPID** (provider ID `saml-spid`). RHBK 26.6.10
+displays its native SAML settings and Requested AuthnContext Constraints when
+you edit this provider.
+
+1. Choose **Identity providers → SAML-SPID** and enter the alias. The initial generic
+   form requires **Client ID** and **Client secret**. Enter `unused` for both.
+   The XML import discards those placeholders. Do not supply OAuth credentials.
+2. Upload trusted IdP metadata to **IdP metadata XML (initial setup)**. Fill in
+   the SP organization, contact and billing details. Click **Add**. Keycloak
+   parses the file once and saves the provider disabled. The XML is not retained
+   in the provider configuration.
+3. Review the endpoints and certificates in **SAML settings**, set the SP entity
+   ID and attribute service name and confirm the SPID level. Save, add the
+   required mappers and enable the provider only after verifying its settings.
+   To edit an existing connection, use the saved SAML fields. The file input
+   is for initial setup only.
+
+#### Why is `spid` deprecated?
+
+When you edit a connection, the [Keycloak 26.6.10 admin console](https://github.com/keycloak/keycloak/blob/26.6.10/js/apps/admin-ui/src/identity-providers/add/DetailSettings.tsx#L426)
+checks whether the provider ID contains `saml`. It opens the native SAML editor
+for `saml-spid` and the generic editor for `spid`.
+
+The **SPID (deprecated)** label applies only to the old provider ID. Both IDs
+use the same SPID sign-in and logout code. Users still choose their identity
+provider by its name or logo on the login page.
+
+#### Choosing `spid` for a new connection
+
+If you select **SPID (deprecated)**, enter the IdP entity ID, sign-in URL and
+signing certificates manually. Only **SAML-SPID** offers an XML upload in
+the creation form. With `spid`, you can still edit the SPID level, signature
+settings and certificates in the generic editor. If it asks for **Client ID**
+and **Client secret**, enter `unused` for both.
+
+#### Keeping an existing `spid` connection
+
+Keep its provider ID and alias when upgrading. Existing user links and mappers
+stay associated with that alias. You can add new `saml-spid` connections in
+the same realm. The combined SP metadata includes enabled providers of both
+types. Changing the display name does not switch editors. Avoid deleting and
+recreating an IdP just to change its editor, as this can break user links.
+Use the [optional offline migration](#switch-existing-connections-to-saml-spid)
+to switch editors for existing connections.
+
+The same [upgrade checks](#check-a-realm-export) apply to both IDs. Test a
+returning user's sign-in and logout before deploying the upgrade.
+
+#### Importing metadata through the Admin REST API
+
+`POST /admin/realms/{realm}/identity-provider/import-config`
+accepts multipart fields `providerId=saml-spid` and `file`. Use `providerId=spid`
+for legacy connections. Review the returned configuration before applying it.
+
+| Setting | Value |
+| --- | --- |
+| SP entity ID | Same public SP identifier for every SPID alias in the realm |
+| IdP entity ID, SSO and SLO URLs | From the current trusted metadata for this IdP |
+| IdP signing certificates | Base64 X.509, comma-separated during rollover. Keycloak checks certificate validity |
+| Signature settings | Enable `validateSignature`, `wantAssertionsSigned`, `wantAuthnRequestsSigned` and `signSpMetadata`. Use RSA SHA-256 or SHA-512 |
+| NameID and principal | Transient NameID, principal type `ATTRIBUTE`, attribute `fiscalNumber` |
+| Authentication context | Enter one URI in the console, e.g. `https://www.spid.gov.it/SpidL2`. REST accepts a JSON array with one URI encoded as a string. Select `exact` for that level alone or `minimum` for that level and higher. Enable `forceAuthn` for L2 and L3 |
+| Bindings | Set `postBindingResponse=true` and leave artifact responses disabled. Choose request and logout bindings according to the registered endpoints |
+| Attribute consuming service | Set the registered index and localized service names, e.g. `it\|Servizi online,en\|Online services` |
+| Organization and contacts | Localized names, display names and URLs, technical contact and IPA code for public SPs, VAT and fiscal details for private SPs. Set billing details when applicable |
+
+### Mappers and account linking
+
+Add **SPID Username Template Importer** with the default template
+`${ATTRIBUTE.fiscalNumber}`, target `LOCAL` and sync mode `INHERIT`.
+Check existing mappers for an omitted or blank template. The preflight rejects
+these configurations, and login fails with `SpidMapper_missingTemplate` until
+the template is fixed. As in the provider for Keycloak 18.0.6,
+the mapper removes a leading `TINIT-` from template attributes, including
+`companyFiscalNumber`, on all three targets. If upgrading from 1.0.10 or earlier,
+check for stored values that still include the prefix. Other mappers see the signed values.
+
+When a `LOCAL` template includes `${ATTRIBUTE.fiscalNumber}`, the personal fiscal
+number must be present. Missing secondary attributes expand to empty text as in
+the previous provider. For example, `${ATTRIBUTE.fiscalNumber}-${ATTRIBUTE.companyFiscalNumber}`
+produces `XYZ-` for `TINIT-XYZ` without company data. With `FORCE`, an incomplete
+template leaves an existing username unchanged. All referenced attributes are
+required for other local templates and for `BROKER_ID` and `BROKER_USERNAME`.
+
+Check custom templates before cutover, especially when `FORCE` can update a username
+at every login. Dollar signs and backslashes in attribute values are now preserved
+literally. Compare existing federated IDs and usernames if you used these characters.
+An older parser could consume a second variable after a transformation.
+For example, `${ATTRIBUTE.fiscalNumber | lowercase}@${ALIAS}` could previously yield
+`XYZ` for `TINIT-XYZ` and alias `alpha`. New links use `xyz@alpha`.
+
+For `BROKER_ID`, use a stable identifier. The preflight warns about `${NAMEID}`
+and `${UUID}` because the former is transient and the latter changes at each login.
+The mapper checks links on that IdP only. If the template uses
+`fiscalNumber`, the old expansion must have retained it, including when it precedes
+a transformed alias. For a custom key without `fiscalNumber`, the old expansion
+must retain an attribute and all variables except the alias. Choose attributes that
+uniquely identify one user. A company identifier alone can be shared by several people.
+
+If the old key fails these checks or both keys are already linked, login stops.
+Verify ownership against the original records and reconcile the federated IDs
+before retrying. Check both the OIDC `sub` and `preferred_username` for returning
+users in staging.
+
+Add **SPID Attribute Importer** for each requested attribute.
+
+| SAML attribute | Keycloak user attribute |
+| --- | --- |
+| `name` | `firstName` |
+| `familyName` | `lastName` |
+| `fiscalNumber` | `spid-fiscalNumber` |
+| `email` | `spid-email` |
+
+Declare additional user attributes in the realm's user profile and restrict who can edit
+them. Keep the SPID email separate from the local recovery address. Check the existing
+first broker login flow before enabling another IdP. Automatically linking an existing
+account by username or email can grant access without proving ownership of that account.
+During link verification the SPID-only theme shows the other SPID providers offered
+by Keycloak. Users without a local password can prove ownership through an existing
+provider. The local password form appears only during reauthentication for linking
+when the realm permits it. The initial login page remains SPID-only.
+
+### Publish SP metadata
+
+Use the realm endpoint for federation. The first enabled SPID alias across both IDs in alphabetical
+order supplies the shared configuration, organization, billing data and attribute mappers.
+Keep the service and mapper configuration consistent across aliases.
+Set at least one service name in `attributeConsumingServiceName` and provide at
+least one requested attribute. Set **Attribute Name** on each SPID Attribute
+Importer, even when **Friendly Name** is supplied. The preflight warns about
+incomplete settings on the first enabled alias. Check custom metadata mappers
+separately. You can save the provider before adding the mappers. Both export
+endpoints return HTTP 503 if the resulting service lacks a name or requested
+attributes, or if any requested attribute lacks a name.
+
+The federated descriptor includes the compatible encryption certificates for **all**
+enabled aliases that require them. An export that lacks a required key fails with HTTP 500.
+
+| Endpoint relative to the public base URL | Content |
+| --- | --- |
+| `/realms/{realm}/spid-sp-metadata` | All enabled SPID aliases, ACS indexes starting at 0. Returns 404 if none is enabled |
+| `/realms/{realm}/broker/{alias}/endpoint/descriptor` | Single alias, ACS index 1 |
+| `/realms/{realm}/broker/{alias}/endpoint` | Login and logout callback |
+
+Enabling or renaming an alias can change the order of the aggregated endpoints.
+Review and register the updated metadata with the federation before relying on it.
+
+### Diagnose login failures
+
+For an unknown SPID status code the login page displays a generic localized
+message. Known codes retain their specific translations.
+
+For SPID response checks, inspect the `reason` field of the
+`IDENTITY_PROVIDER_RESPONSE_ERROR` event with error `invalid_saml_response`.
+It contains only the check code, for example `SpidSamlCheck_62`. The
+`identity_provider` field identifies the alias. The user sees the localized
+explanation. Errors detected earlier by the native SAML broker can have
+different event details.
+
+For mapper failures, the same event records `identity_provider_error` and a reason
+of `SpidMapper_ambiguousId`, `SpidMapper_missingAttribute` or `SpidMapper_missingTemplate`.
+Review the federated links for the first case and the configured templates and
+requested attributes for the others.
 
 ## Acknowledgements
-The main java code and some html/js/css snippets are taken/forked from or inspired by the same custom provider, developed by *Luca Leonardo Scorcia*, available at [https://github.com/italia/spid-keycloak-provider](https://github.com/italia/spid-keycloak-provider).
 
-This project is released under the Apache License 2.0, same as the main Keycloak package.
-
-
-## Additional information
-
-The suggested configuration does not cover the creation of the provider that will be published for testing by AGID. In order to create the "production ready" provider you can use one of the json in this [folder](spid-providers/resources).  
-Pay particular attention to this part of the configuration that must match your specific case.
-
-```json
-{
-  "config": {
-    "otherContactCompany": "Example S.p.a.",
-    "otherContactPhone": "+39123456789",
-    "otherContactEmail": "info@example.it",
-    "otherContactIpaCode": "ipa_code",
-    "otherContactIsSpPrivate": "false"
-  }
-}
-```
-
-After a proper configuration you can use the  [configure.sh](spid-providers/configure.sh) to apply your provider to keycloak. After that, using the UI, you need to put it at the top of the SPID providers list.
-
+This project builds on work by Luca Leonardo Scorcia in
+[italia/spid-keycloak-provider](https://github.com/italia/spid-keycloak-provider).
+It is distributed under the [Apache License 2.0](LICENSE).

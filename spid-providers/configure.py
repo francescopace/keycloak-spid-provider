@@ -15,7 +15,9 @@ MAPPERS = HERE / "resources/mappers"
 
 def main():
     template = json.loads(TEMPLATE.read_text(encoding="utf-8"))
-    providers = {p["alias"]: p for p in template["identityProviders"] if p["providerId"] == "spid"}
+    providers = {
+        p["alias"]: p for p in template["identityProviders"] if p["providerId"] in ("saml-spid", "spid")
+    }
     optional = {p.stem: p for p in MAPPERS.glob("*.json")}
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--realm", required=True, help="Existing target realm")

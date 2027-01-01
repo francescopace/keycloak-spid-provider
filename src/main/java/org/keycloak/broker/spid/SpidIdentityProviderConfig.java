@@ -86,10 +86,38 @@ public class SpidIdentityProviderConfig extends SAMLIdentityProviderConfig {
 
     @Override
     public void validate(RealmModel realm) {
+        // The metadata file is a one-time input from the creation form, never a stored setting.
+        String xml = getConfig().remove(SpidIdentityProviderFactory.METADATA_FILE);
+        boolean importing = xml != null && !xml.isBlank();
+        if (importing) {
+            if (!SpidIdentityProviderFactory.PROVIDER_ID.equals(getProviderId()) || getInternalId() != null) {
+                throw new IllegalArgumentException("Only a new saml-spid provider can import an IdP metadata file");
+            }
+            importMetadata(xml);
+        }
         super.validate(realm);
-        if (isEnabled()) {
+        if (isEnabled() || importing) {
             validateSpid();
         }
+        if (importing) {
+            setEnabled(false);
+        }
+    }
+
+    private void importMetadata(String xml) {
+        try {
+            // RHBK's file parser does not require a session or make remote requests.
+            var imported = SpidIdentityProviderFactory.parseMetadata(null, xml);
+            if (imported.isEmpty()) {
+                throw new IllegalArgumentException();
+            }
+            getConfig().putAll(imported);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("Expected SAML metadata for an identity provider", e);
+        }
+        // The generic creation form requires OAuth placeholders even for SAML.
+        getConfig().remove("clientId");
+        getConfig().remove("clientSecret");
     }
 
     /** Existing realms may not have passed through the current admin form. */

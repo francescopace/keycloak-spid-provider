@@ -19,6 +19,7 @@ package org.keycloak.broker.spid;
 import static org.keycloak.broker.spid.SpidIdentityProviderConfig.*;
 import static org.keycloak.provider.ProviderConfigProperty.*;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -33,16 +34,19 @@ import org.keycloak.saml.validators.DestinationValidator;
 
 public class SpidIdentityProviderFactory extends AbstractIdentityProviderFactory<SpidIdentityProvider> {
 
-    public static final String PROVIDER_ID = "spid";
+    public static final String PROVIDER_ID = "saml-spid";
+    public static final String LEGACY_PROVIDER_ID = "spid";
+    public static final List<String> PROVIDER_IDS = List.of(PROVIDER_ID, LEGACY_PROVIDER_ID);
+    static final String METADATA_FILE = "spidIdpMetadata";
 
-    private static final String LOCALIZED = "Comma-separated language|value pairs, e.g. it|Servizi,en|Services";
-    private static final String DEFAULT_LEVEL = "[\"https://www.spid.gov.it/SpidL2\"]";
+    static final String LOCALIZED = "Comma-separated language|value pairs, e.g. it|Servizi,en|Services";
+    static final String DEFAULT_LEVEL = "[\"https://www.spid.gov.it/SpidL2\"]";
 
     private DestinationValidator destinationValidator;
 
     @Override
     public String getName() {
-        return "SPID";
+        return "SAML-SPID";
     }
 
     @Override
@@ -53,11 +57,21 @@ public class SpidIdentityProviderFactory extends AbstractIdentityProviderFactory
 
     @Override
     public SpidIdentityProviderConfig createConfig() {
-        return new SpidIdentityProviderConfig();
+        var model = new SpidIdentityProviderConfig();
+        if (PROVIDER_ID.equals(getId())) {
+            // The native editor otherwise initializes an empty reference as [""] and the service index as 0.
+            model.setAuthnContextDeclRefs("[]");
+            model.getConfig().put(ATTRIBUTE_CONSUMING_SERVICE_INDEX, Integer.toString(DEFAULT_ATTRIBUTE_CONSUMING_SERVICE_INDEX));
+        }
+        return model;
     }
 
     @Override
     public Map<String, String> parseConfig(KeycloakSession session, String metadata) {
+        return parseMetadata(session, metadata);
+    }
+
+    static Map<String, String> parseMetadata(KeycloakSession session, String metadata) {
         Map<String, String> config = new SAMLIdentityProviderFactory().parseConfig(session, metadata);
         if (!config.isEmpty()) {
             // SPID requires signed exchanges regardless of the IdP's WantAuthnRequestsSigned setting.
@@ -78,41 +92,8 @@ public class SpidIdentityProviderFactory extends AbstractIdentityProviderFactory
 
     @Override
     public List<ProviderConfigProperty> getConfigProperties() {
-        return List.of(
-            required(ENTITY_ID, "Service provider entity ID", "Use the same SP entity ID for every SPID provider."),
-            required(IDP_ENTITY_ID, "Identity provider entity ID", "The entityID from the IdP metadata."),
-            required(SINGLE_SIGN_ON_SERVICE_URL, "Single sign-on service URL", "Login endpoint from the IdP metadata."),
-            text(SINGLE_LOGOUT_SERVICE_URL, "Single logout service URL"),
-            new ProviderConfigProperty(SIGNING_CERTIFICATE_KEY, "IdP signing certificates",
-                    "Base64 X.509 certificates, separated by commas for key rotation.", TEXT_TYPE, null, false, true),
-            flag(VALIDATE_SIGNATURE, "Validate signatures", true),
-            flag(WANT_ASSERTIONS_SIGNED, "Require signed assertions", true),
-            flag(WANT_AUTHN_REQUESTS_SIGNED, "Sign authentication requests", true),
-            flag(SIGN_SP_METADATA, "Sign SP metadata", true),
-            choice(SIGNATURE_ALGORITHM, "Signature algorithm", SIGNATURE_ALGORITHMS.toArray(String[]::new)),
-            choice(XML_SIG_KEY_INFO_KEY_NAME_TRANSFORMER, "SAML signature key name", "NONE", "KEY_ID", "CERT_SUBJECT"),
-            flag(WANT_ASSERTIONS_ENCRYPTED, "Require encrypted assertions", false),
-            flag(POST_BINDING_AUTHN_REQUEST, "HTTP POST for authentication requests", true),
-            flag(POST_BINDING_RESPONSE, "HTTP POST for responses", true),
-            flag(POST_BINDING_LOGOUT, "HTTP POST for logout", true),
-            flag(BACKCHANNEL_SUPPORTED, "Backchannel logout", false),
-            flag(FORCE_AUTHN, "Force authentication", true),
-            flag(ALLOW_CREATE, "Allow creation of the name identifier", true),
-            flag(LOGIN_HINT, "Pass login hint", false),
-            required(NAME_ID_POLICY_FORMAT, "NameID policy format", "SPID requires a transient NameID.",
-                    JBossSAMLURIConstants.NAMEID_FORMAT_TRANSIENT.get()),
-            choice(PRINCIPAL_TYPE, "Principal type", "ATTRIBUTE", "FRIENDLY_ATTRIBUTE"),
-            required(PRINCIPAL_ATTRIBUTE, "Principal attribute", "Attribute identifying the user at the IdP.", "fiscalNumber"),
-            choice(AUTHN_CONTEXT_COMPARISON_TYPE, "SPID level comparison", "exact", "minimum"),
-            required(AUTHN_CONTEXT_CLASS_REFS, "SPID level",
-                    "Enter one URI. To accept L2 or higher, use https://www.spid.gov.it/SpidL2 with minimum comparison.",
-                    DEFAULT_LEVEL),
-            text(ALLOWED_CLOCK_SKEW, "Allowed clock skew",
-                    "Tolerance in seconds for native SAML checks only. SPID time checks remain strict. Keep clocks synchronized.", "0"),
-            text(ATTRIBUTE_CONSUMING_SERVICE_INDEX, "Attribute consuming service index",
-                    "Use the same registered index for all enabled SPID providers in this realm.",
-                    Integer.toString(DEFAULT_ATTRIBUTE_CONSUMING_SERVICE_INDEX)),
-            text(ATTRIBUTE_CONSUMING_SERVICE_NAME, "Attribute consuming service names", LOCALIZED, null),
+        var properties = new ArrayList<>(samlProperties());
+        properties.addAll(List.of(
             text(ORGANIZATION_NAMES, "Organization names", LOCALIZED, null),
             text(ORGANIZATION_DISPLAY_NAMES, "Organization display names", LOCALIZED, null),
             text(ORGANIZATION_URLS, "Organization URLs", "Comma-separated pairs, e.g. it|https://example.it", null),
@@ -142,31 +123,27 @@ public class SpidIdentityProviderFactory extends AbstractIdentityProviderFactory
             text(BILLING_SEDE_PROVINCIA, "Billing province"),
             text(BILLING_SEDE_NAZIONE, "Billing country"),
             text(BILLING_TERZO_INTERMEDIARIO_SOGGETTO_EMITTENTE, "Third-party invoice issuer")
-        );
+        ));
+        return properties;
     }
 
-    private static ProviderConfigProperty required(String name, String label, String help) {
-        return required(name, label, help, null);
+    // RHBK uses a generic form for creation and the native SAML editor only for subsequent edits.
+    List<ProviderConfigProperty> samlProperties() {
+        return List.of(new ProviderConfigProperty(METADATA_FILE, "IdP metadata XML (initial setup)",
+                "Upload trusted IdP metadata to create a disabled provider. Review SAML settings before enabling it.",
+                FILE_TYPE, null));
     }
 
-    private static ProviderConfigProperty required(String name, String label, String help, String value) {
-        return new ProviderConfigProperty(name, label, help, STRING_TYPE, value, false, true);
-    }
-
-    private static ProviderConfigProperty text(String name, String label) {
+    static ProviderConfigProperty text(String name, String label) {
         return text(name, label, label, null);
     }
 
-    private static ProviderConfigProperty text(String name, String label, String help, String value) {
+    static ProviderConfigProperty text(String name, String label, String help, String value) {
         return new ProviderConfigProperty(name, label, help, STRING_TYPE, value);
     }
 
-    private static ProviderConfigProperty flag(String name, String label, boolean value) {
+    static ProviderConfigProperty flag(String name, String label, boolean value) {
         return new ProviderConfigProperty(name, label, label, BOOLEAN_TYPE, Boolean.toString(value));
-    }
-
-    private static ProviderConfigProperty choice(String name, String label, String... options) {
-        return new ProviderConfigProperty(name, label, label, LIST_TYPE, options[0], options);
     }
 
     @Override

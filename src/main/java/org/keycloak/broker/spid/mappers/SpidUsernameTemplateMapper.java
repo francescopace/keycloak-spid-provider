@@ -49,7 +49,8 @@ public class SpidUsernameTemplateMapper extends UsernameTemplateMapper {
     private static final Pattern VARIABLE = Pattern.compile("\\$\\{([^}]+?)(?:\\s*\\|\\s*\\S+\\s*)?}");
     private static final String FISCAL_NUMBER = "ATTRIBUTE.fiscalNumber";
     private static final String PARTIAL_USERNAME = "spid.partialUsername";
-    public static final String[] COMPATIBLE_PROVIDERS = {SpidIdentityProviderFactory.PROVIDER_ID};
+    public static final String[] COMPATIBLE_PROVIDERS =
+            SpidIdentityProviderFactory.PROVIDER_IDS.toArray(String[]::new);
     public static final String PROVIDER_ID = "spid-saml-username-idp-mapper";
 
     public static final class MappingException extends IdentityBrokerException {

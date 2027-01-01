@@ -22,7 +22,7 @@
         </#if>
         <#-- An account with no password can prove ownership through a different SPID provider.
              Keycloak filters the provider being linked out of social.providers. -->
-        <#assign providers = ((social.providers)![])?filter(p -> p.providerId == "spid" && p.loginUrl?has_content)>
+        <#assign providers = ((social.providers)![])?filter(p -> (p.providerId == "saml-spid" || p.providerId == "spid") && p.loginUrl?has_content)>
         <#if providers?has_content>
             <#-- Only bundled logo names may be used in an image URL. -->
             <#assign logos = ["arubaid", "etnaid", "infocamereid", "infocertid", "intesigroup",
