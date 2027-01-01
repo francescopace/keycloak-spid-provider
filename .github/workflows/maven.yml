@@ -1,48 +1,116 @@
-# This workflow will build a Java project with Maven
-# For more information see: https://help.github.com/actions/language-and-framework-guides/building-and-testing-java-with-maven
-
-name: Java CI with Maven
+name: SPID provider CI
 
 on:
   push:
-    branches: [ main, master ]
-    tags: '*'
+    branches: ['**']
+    tags: ['*']
   pull_request:
-    branches: [ main, master ]
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  JAVA_VERSION: '21'
 
 jobs:
   build:
-    name: Build
-    runs-on:  ubuntu-latest
-    #runs-on: self-hosted
-
+    name: Build & Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Check that the wrapper rejects a mismatched distribution checksum
+        run: python3 -B tests/check-wrapper.py
+      - run: ./mvnw --batch-mode --no-transfer-progress clean verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spid-provider
+          path: target/spid-provider.jar
+          if-no-files-found: error
 
-    - name: Set up JDK 17
-      uses: actions/setup-java@v1
-      with:
-        java-version: 17
+  tests:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: provisioning
+            name: Provisioning Tests
+          - suite: spid
+            name: SPID Integration Tests
+          - suite: agid
+            name: AgID Conformance Tests
+          - suite: console
+            name: Admin Console Tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: spid-provider
+          path: target
+      - name: Test the SPID configuration scripts
+        if: matrix.suite == 'provisioning'
+        run: python3 -B -m unittest discover -s tests/migration -v
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.suite == 'console'
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/integration/console/package-lock.json
+      - name: Install browser test dependencies
+        if: matrix.suite == 'console'
+        run: |
+          npm ci --ignore-scripts --prefix tests/integration/console
+          google-chrome --version
+      - name: Run ${{ matrix.suite }} tests on RHBK
+        run: tests/integration/run.sh --suite "${{ matrix.suite }}"
+      - name: Summarize SP conformance
+        if: always() && matrix.suite == 'agid' && hashFiles('target/agid/summary.md') != ''
+        run: cat target/agid/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Save conformance results
+        if: always() && matrix.suite == 'agid'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spid-agid-results
+          path: |
+            target/agid/results.json
+            target/agid/summary.md
+          retention-days: 14
+          if-no-files-found: error
+      - name: Save masked console screenshots
+        if: always() && matrix.suite == 'console'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spid-console-screenshots
+          path: target/console/*.png
+          retention-days: 14
+          if-no-files-found: error
 
-    - name: Cache Maven packages
-      uses: actions/cache@v2
-      with:
-        path: ~/.m2
-        key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
-        restore-keys: ${{ runner.os }}-m2
-
-    - name: Build with Maven
-      run: ./mvnw --batch-mode --update-snapshots package
-
-    - uses: actions/upload-artifact@v2
-      with:
-        name: spid-provider.jar
-        path: target/spid-provider.jar
-
-    - name: Release
-      uses: softprops/action-gh-release@v1
-      if: startsWith(github.ref, 'refs/tags/')
-      with:
-        files: target/spid-provider.jar
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  release:
+    name: Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [build, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: spid-provider
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          files: spid-provider.jar

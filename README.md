@@ -12,8 +12,68 @@ the checkout. Maven resolves the Red Hat artifacts from
 [Red Hat GA](https://maven.repository.redhat.com/ga/). The server provides the Keycloak libraries at runtime.
 
 ```sh
+python3 -B tests/check-wrapper.py
 ./mvnw clean verify
+python3 -B -m unittest discover -s tests/migration -v
+npm ci --ignore-scripts --prefix tests/integration/console
+tests/integration/run.sh --console
 ```
+
+The full suite requires Docker with `linux/amd64` support, Python 3.10+, Bash,
+OpenSSL, curl, shasum and unzip. The browser test uses Node.js 22 and Google Chrome
+stable. Leave loopback ports 18082, 18443 and 18444 free. The script downloads
+the Red Hat server ZIP, checks its SHA-256, imports disposable realms and runs
+[SPID SAML Check 2.2.5](https://github.com/italia/spid-saml-check/tree/v.2.2.5) locally.
+To reuse a previously downloaded ZIP, set `RHBK_ZIP` to its absolute path.
+
+### Continuous integration
+
+The [workflow](.github/workflows/maven.yml) runs on pushes to any branch, pull
+requests to `master` or `main`, tag pushes and manual runs. **Build & Unit Tests**
+checks that the wrapper rejects a bad Maven distribution checksum, runs
+`mvnw clean verify` and uploads the `spid-provider` JAR. Four jobs then run in
+parallel, each with its own RHBK instance and the same JAR. A tag push publishes
+a release only after all five checks pass.
+
+| Job | Local command after building |
+| --- | --- |
+| Provisioning Tests | `python3 -B -m unittest discover -s tests/migration -v` then `tests/integration/run.sh --suite provisioning` |
+| SPID Integration Tests | `tests/integration/run.sh --suite spid` |
+| AgID Conformance Tests | `tests/integration/run.sh --suite agid` |
+| Admin Console Tests | `tests/integration/run.sh --suite console` |
+
+Run one suite at a time locally because they share loopback ports. Provisioning
+uses the bundled `kcadm.sh` and runs without Docker. For the console, install
+the npm dependencies first. Run `tests/integration/run.sh` without arguments
+for all suites except Chrome or add `--console` to include it.
+
+* The [wrapper check](tests/check-wrapper.py) uses a temporary cache and a loopback
+  server to confirm that the wrapper rejects a download with the wrong checksum.
+* The [demo flow](tests/integration/mock/README.md) tests REST metadata import, signed
+  descriptors, L2 login, signature rejection, PKCE, fiscal number mapping, repeat
+  login and signed HTTP POST logout. It also verifies local password challenges
+  and linking a second SPID provider through the first one for an account without a password.
+* [Migration tests](tests/integration/migration.py) exercise mixed IdP configurations,
+  repeated encrypted logins, conflicting account links, optional username attributes,
+  REST import and the rejection of invalid admin settings.
+  The SPID Integration Tests job also runs the
+  [offline migration test](tests/integration/roundtrip.py). It exports a populated
+  realm and imports the converted copy into a fresh database. Before any new login
+  it compares user IDs, federated links, IdP aliases, mapper settings and UUIDs.
+  Both users then sign in again through their linked IdPs with the same OIDC subjects.
+* The [provisioning test](tests/integration/provision.py) uses the bundled Admin CLI
+  to create a disabled provider and six mappers. A second attempt must leave them unchanged.
+* The [AgID validator](tests/integration/agid/README.md) checks public and private SP
+  metadata, AuthnRequests, all 108 SP response cases and the logout case. The results
+  are in `target/agid/`. Production endpoints and federation registration require
+  separate validation before deployment.
+* The [Chrome test](tests/integration/console/README.md) creates and edits both provider types,
+  checks the saved settings and both mapper types, then opens the Italian SPID-only
+  login page. Masked screenshots are in `target/console/`.
+
+The script stops the services and discards the test realms on exit.
+GitHub Actions retains the conformance reports in `spid-agid-results` and
+the masked screenshots in `spid-console-screenshots` for 14 days.
 
 ## Deploy on Red Hat build of Keycloak
 
