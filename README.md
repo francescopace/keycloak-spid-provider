@@ -272,6 +272,12 @@ Follow the [login and logout steps](docs/spid-saml-check.md#testing-login-and-lo
 Choose *SPID SAML Check (Public)* to [test a response](docs/spid-saml-check.md#testing-response-codes)
 with the `spidtestidp` example.
 
+## Continuous integration
+
+The [automated tests](tests/README.md) run on RHBK 24.0.11 with SPID SAML Check 2.2.5
+on port 18443. You can run the full suite or [repeat a single job locally](tests/README.md#run-one-job-locally).
+The test harness starts its own services. You can skip the manual demo.
+
 ## Acknowledgements
 
 The Java code and parts of the login theme are adapted from or inspired by [Luca Leonardo Scorcia’s SPID provider for Keycloak](https://github.com/italia/spid-keycloak-provider).
