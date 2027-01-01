@@ -94,9 +94,26 @@ public class SpidSPMetadataResourceHelperTest {
     }
 
     @Test
+    public void fiscalCodeAloneOmitsVatAndUsesTheInvoicingSchema() throws ConfigurationException {
+        var config = new SpidIdentityProviderConfig(defaultConfig);
+        config.setBillingIdPaese("");
+        config.setBillingIdCodice("");
+        config.setBillingCodiceFiscale("00000000000");
+        config.setBillingAnagraficaCodiceEORI("IT00000000000");
+        var billing = new ContactType(ContactTypeType.BILLING);
+        helper.addCessionarioCommittente(billing, config);
+        var extension = billing.getExtensions().getDomElements().get(0);
+        String namespace = "https://spid.gov.it/invoicing-extensions";
+        assertEquals(namespace, extension.getNamespaceURI());
+        assertEquals(0, extension.getElementsByTagNameNS("*", "IdFiscaleIVA").getLength());
+        assertEquals("00000000000", extension.getElementsByTagNameNS(namespace, "CodiceFiscale").item(0).getTextContent());
+        assertEquals("IT00000000000", extension.getElementsByTagNameNS(namespace, "CodEORI").item(0).getTextContent());
+    }
+
+    @Test
     public void testTerzoIntermediarioSoggettoEmittenteBillingExtension()
             throws ConfigurationException, TransformerException, IOException {
-        final String expected = "<fpa:TerzoIntermediarioSoggettoEmittente xmlns:fpa=\"http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2\">terzo_intermediario_soggetto_emittente</fpa:TerzoIntermediarioSoggettoEmittente>\n";
+        final String expected = "<fpa:TerzoIntermediarioSoggettoEmittente xmlns:fpa=\"https://spid.gov.it/invoicing-extensions\">terzo_intermediario_soggetto_emittente</fpa:TerzoIntermediarioSoggettoEmittente>\n";
 
         ContactType contactType = new ContactType(ContactTypeType.BILLING);
 

@@ -16,49 +16,21 @@
  */
 package org.keycloak.broker.spid;
 
-import static org.keycloak.common.util.UriUtils.checkUrl;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
 
-import org.keycloak.common.enums.SslRequired;
-import org.keycloak.dom.saml.v2.protocol.AuthnContextComparisonType;
+import org.jboss.logging.Logger;
+import org.keycloak.broker.saml.SAMLIdentityProviderConfig;
 import org.keycloak.models.IdentityProviderModel;
 import org.keycloak.models.RealmModel;
 import org.keycloak.protocol.saml.SamlPrincipalType;
 import org.keycloak.saml.common.constants.JBossSAMLURIConstants;
-import org.keycloak.saml.common.util.XmlKeyInfoKeyNameTransformer;
+import org.keycloak.util.JsonSerialization;
 
-public class SpidIdentityProviderConfig extends IdentityProviderModel {
+public class SpidIdentityProviderConfig extends SAMLIdentityProviderConfig {
+    private static final Logger LOG = Logger.getLogger(SpidIdentityProviderConfig.class);
 
-    public static final XmlKeyInfoKeyNameTransformer DEFAULT_XML_KEY_INFO_KEY_NAME_TRANSFORMER = XmlKeyInfoKeyNameTransformer.NONE;
-
-    public static final String ENTITY_ID = "entityId";
-    public static final String IDP_ENTITY_ID = "idpEntityId";
-    public static final String ADD_EXTENSIONS_ELEMENT_WITH_KEY_INFO = "addExtensionsElementWithKeyInfo";
-    public static final String BACKCHANNEL_SUPPORTED = "backchannelSupported";
-    public static final String ENCRYPTION_PUBLIC_KEY = "encryptionPublicKey";
-    public static final String FORCE_AUTHN = "forceAuthn";
-    public static final String NAME_ID_POLICY_FORMAT = "nameIDPolicyFormat";
-    public static final String POST_BINDING_AUTHN_REQUEST = "postBindingAuthnRequest";
-    public static final String POST_BINDING_LOGOUT = "postBindingLogout";
-    public static final String POST_BINDING_RESPONSE = "postBindingResponse";
-    public static final String SIGNATURE_ALGORITHM = "signatureAlgorithm";
-    public static final String SIGNING_CERTIFICATE_KEY = "signingCertificate";
-    public static final String SINGLE_LOGOUT_SERVICE_URL = "singleLogoutServiceUrl";
-    public static final String SINGLE_SIGN_ON_SERVICE_URL = "singleSignOnServiceUrl";
-    public static final String VALIDATE_SIGNATURE = "validateSignature";
-    public static final String PRINCIPAL_TYPE = "principalType";
-    public static final String PRINCIPAL_ATTRIBUTE = "principalAttribute";
-    public static final String WANT_ASSERTIONS_ENCRYPTED = "wantAssertionsEncrypted";
-    public static final String WANT_ASSERTIONS_SIGNED = "wantAssertionsSigned";
-    public static final String WANT_AUTHN_REQUESTS_SIGNED = "wantAuthnRequestsSigned";
-    public static final String XML_SIG_KEY_INFO_KEY_NAME_TRANSFORMER = "xmlSigKeyInfoKeyNameTransformer";
-    public static final String ENABLED_FROM_METADATA = "enabledFromMetadata";
-    public static final String AUTHN_CONTEXT_COMPARISON_TYPE = "authnContextComparisonType";
-    public static final String AUTHN_CONTEXT_CLASS_REFS = "authnContextClassRefs";
-    public static final String AUTHN_CONTEXT_DECL_REFS = "authnContextDeclRefs";
-    public static final String SIGN_SP_METADATA = "signSpMetadata";
-    public static final String ALLOW_CREATE = "allowCreate";
-    public static final String ATTRIBUTE_CONSUMING_SERVICE_INDEX = "attributeConsumingServiceIndex";
-    public static final String ATTRIBUTE_CONSUMING_SERVICE_NAME = "attributeConsumingServiceName";
     public static final String ORGANIZATION_NAMES = "organizationNames";
     public static final String ORGANIZATION_DISPLAY_NAMES = "organizationDisplayNames";
     public static final String ORGANIZATION_URLS = "organizationUrls";
@@ -72,7 +44,7 @@ public class SpidIdentityProviderConfig extends IdentityProviderModel {
     public static final String BILLING_CONTACT_COMPANY = "billingContactCompany";
     public static final String BILLING_CONTACT_PHONE = "billingContactPhone";
     public static final String BILLING_CONTACT_EMAIL = "billingContactEmail";
-    // Cessionario Committente Extension 
+    // Cessionario Committente Extension
     public static final String BILLING_ID_PAESE = "billingIdPaese";
     public static final String BILLING_ID_CODICE = "billingIdCodice";
     public static final String BILLING_CODICE_FISCALE = "billingCodiceFiscale";
@@ -89,6 +61,13 @@ public class SpidIdentityProviderConfig extends IdentityProviderModel {
     public static final String BILLING_SEDE_NAZIONE = "billingSedeNazione";
     public static final String BILLING_TERZO_INTERMEDIARIO_SOGGETTO_EMITTENTE = "billingTerzoIntermediarioSoggettoEmittente";
 
+    static final int DEFAULT_ATTRIBUTE_CONSUMING_SERVICE_INDEX = 1;
+    static final List<String> SIGNATURE_ALGORITHMS = List.of("RSA_SHA256", "RSA_SHA512");
+    static final List<String> LEVELS = List.of(
+            "https://www.spid.gov.it/SpidL1",
+            "https://www.spid.gov.it/SpidL2",
+            "https://www.spid.gov.it/SpidL3");
+
     public SpidIdentityProviderConfig() {
     }
 
@@ -96,330 +75,120 @@ public class SpidIdentityProviderConfig extends IdentityProviderModel {
         super(identityProviderModel);
     }
 
-    public String getEntityId() {
-        return getConfig().get(ENTITY_ID);
-    }
-
-    public void setEntityId(String entityId) {
-        getConfig().put(ENTITY_ID, entityId);
-    }
-
-    public String getIdpEntityId() {
-        return getConfig().get(IDP_ENTITY_ID);
-    }
-
-    public void setIdpEntityId(String idpEntityId) {
-        getConfig().put(IDP_ENTITY_ID, idpEntityId);
-    }
-
-    public String getSingleSignOnServiceUrl() {
-        return getConfig().get(SINGLE_SIGN_ON_SERVICE_URL);
-    }
-
-    public void setSingleSignOnServiceUrl(String singleSignOnServiceUrl) {
-        getConfig().put(SINGLE_SIGN_ON_SERVICE_URL, singleSignOnServiceUrl);
-    }
-
-    public String getSingleLogoutServiceUrl() {
-        return getConfig().get(SINGLE_LOGOUT_SERVICE_URL);
-    }
-
-    public void setSingleLogoutServiceUrl(String singleLogoutServiceUrl) {
-        getConfig().put(SINGLE_LOGOUT_SERVICE_URL, singleLogoutServiceUrl);
-    }
-
-    public boolean isValidateSignature() {
-        return Boolean.valueOf(getConfig().get(VALIDATE_SIGNATURE));
-    }
-
-    public void setValidateSignature(boolean validateSignature) {
-        getConfig().put(VALIDATE_SIGNATURE, String.valueOf(validateSignature));
-    }
-
-    public boolean isForceAuthn() {
-        return Boolean.valueOf(getConfig().get(FORCE_AUTHN));
-    }
-
-    public void setForceAuthn(boolean forceAuthn) {
-        getConfig().put(FORCE_AUTHN, String.valueOf(forceAuthn));
-    }
-
-    /**
-     * @deprecated Prefer {@link #getSigningCertificates()}}
-     * @param signingCertificate
-     */
-    @Deprecated
-    public String getSigningCertificate() {
-        return getConfig().get(SIGNING_CERTIFICATE_KEY);
-    }
-
-    /**
-     * @deprecated Prefer {@link #addSigningCertificate(String)}}
-     * @param signingCertificate
-     */
-    @Deprecated
-    public void setSigningCertificate(String signingCertificate) {
-        getConfig().put(SIGNING_CERTIFICATE_KEY, signingCertificate);
-    }
-
-    public void addSigningCertificate(String signingCertificate) {
-        String crt = getConfig().get(SIGNING_CERTIFICATE_KEY);
-        if (crt == null || crt.isEmpty()) {
-            getConfig().put(SIGNING_CERTIFICATE_KEY, signingCertificate);
-        } else {
-            // Note that "," is not coding character per PEM format specification:
-            // see https://tools.ietf.org/html/rfc1421, section 4.3.2.4 Step 4: Printable
-            // Encoding
-            getConfig().put(SIGNING_CERTIFICATE_KEY, crt + "," + signingCertificate);
-        }
-    }
-
-    public String[] getSigningCertificates() {
-        String crt = getConfig().get(SIGNING_CERTIFICATE_KEY);
-        if (crt == null || crt.isEmpty()) {
-            return new String[] {};
-        }
-        // Note that "," is not coding character per PEM format specification:
-        // see https://tools.ietf.org/html/rfc1421, section 4.3.2.4 Step 4: Printable
-        // Encoding
-        return crt.split(",");
-    }
-
-    public String getNameIDPolicyFormat() {
-        return getConfig().get(NAME_ID_POLICY_FORMAT);
-    }
-
-    public void setNameIDPolicyFormat(String nameIDPolicyFormat) {
-        getConfig().put(NAME_ID_POLICY_FORMAT, nameIDPolicyFormat);
-    }
-
-    public boolean isWantAuthnRequestsSigned() {
-        return Boolean.valueOf(getConfig().get(WANT_AUTHN_REQUESTS_SIGNED));
-    }
-
-    public void setWantAuthnRequestsSigned(boolean wantAuthnRequestsSigned) {
-        getConfig().put(WANT_AUTHN_REQUESTS_SIGNED, String.valueOf(wantAuthnRequestsSigned));
-    }
-
-    public boolean isWantAssertionsSigned() {
-        return Boolean.valueOf(getConfig().get(WANT_ASSERTIONS_SIGNED));
-    }
-
-    public void setWantAssertionsSigned(boolean wantAssertionsSigned) {
-        getConfig().put(WANT_ASSERTIONS_SIGNED, String.valueOf(wantAssertionsSigned));
-    }
-
-    public boolean isWantAssertionsEncrypted() {
-        return Boolean.valueOf(getConfig().get(WANT_ASSERTIONS_ENCRYPTED));
-    }
-
-    public void setWantAssertionsEncrypted(boolean wantAssertionsEncrypted) {
-        getConfig().put(WANT_ASSERTIONS_ENCRYPTED, String.valueOf(wantAssertionsEncrypted));
-    }
-
-    public boolean isAddExtensionsElementWithKeyInfo() {
-        return Boolean.valueOf(getConfig().get(ADD_EXTENSIONS_ELEMENT_WITH_KEY_INFO));
-    }
-
-    public void setAddExtensionsElementWithKeyInfo(boolean addExtensionsElementWithKeyInfo) {
-        getConfig().put(ADD_EXTENSIONS_ELEMENT_WITH_KEY_INFO, String.valueOf(addExtensionsElementWithKeyInfo));
-    }
-
-    public String getSignatureAlgorithm() {
-        return getConfig().get(SIGNATURE_ALGORITHM);
-    }
-
-    public void setSignatureAlgorithm(String signatureAlgorithm) {
-        getConfig().put(SIGNATURE_ALGORITHM, signatureAlgorithm);
-    }
-
-    public String getEncryptionPublicKey() {
-        return getConfig().get(ENCRYPTION_PUBLIC_KEY);
-    }
-
-    public void setEncryptionPublicKey(String encryptionPublicKey) {
-        getConfig().put(ENCRYPTION_PUBLIC_KEY, encryptionPublicKey);
-    }
-
-    public boolean isPostBindingAuthnRequest() {
-        return Boolean.valueOf(getConfig().get(POST_BINDING_AUTHN_REQUEST));
-    }
-
-    public void setPostBindingAuthnRequest(boolean postBindingAuthnRequest) {
-        getConfig().put(POST_BINDING_AUTHN_REQUEST, String.valueOf(postBindingAuthnRequest));
-    }
-
-    public boolean isPostBindingResponse() {
-        return Boolean.valueOf(getConfig().get(POST_BINDING_RESPONSE));
-    }
-
-    public void setPostBindingResponse(boolean postBindingResponse) {
-        getConfig().put(POST_BINDING_RESPONSE, String.valueOf(postBindingResponse));
-    }
-
-    public boolean isPostBindingLogout() {
-        String postBindingLogout = getConfig().get(POST_BINDING_LOGOUT);
-        if (postBindingLogout == null) {
-            // To maintain unchanged behavior when adding this field, we set the inital
-            // value to equal that
-            // of the binding for the response:
-            return isPostBindingResponse();
-        }
-        return Boolean.valueOf(postBindingLogout);
-    }
-
-    public void setPostBindingLogout(boolean postBindingLogout) {
-        getConfig().put(POST_BINDING_LOGOUT, String.valueOf(postBindingLogout));
-    }
-
-    public boolean isBackchannelSupported() {
-        return Boolean.valueOf(getConfig().get(BACKCHANNEL_SUPPORTED));
-    }
-
-    public void setBackchannelSupported(boolean backchannel) {
-        getConfig().put(BACKCHANNEL_SUPPORTED, String.valueOf(backchannel));
-    }
-
-    /**
-     * Always returns non-{@code null} result.
-     * 
-     * @return Configured ransformer of
-     *         {@link #DEFAULT_XML_KEY_INFO_KEY_NAME_TRANSFORMER} if not set.
-     */
-    public XmlKeyInfoKeyNameTransformer getXmlSigKeyInfoKeyNameTransformer() {
-        return XmlKeyInfoKeyNameTransformer.from(getConfig().get(XML_SIG_KEY_INFO_KEY_NAME_TRANSFORMER),
-                DEFAULT_XML_KEY_INFO_KEY_NAME_TRANSFORMER);
-    }
-
-    public void setXmlSigKeyInfoKeyNameTransformer(XmlKeyInfoKeyNameTransformer xmlSigKeyInfoKeyNameTransformer) {
-        getConfig().put(XML_SIG_KEY_INFO_KEY_NAME_TRANSFORMER,
-                xmlSigKeyInfoKeyNameTransformer == null
-                        ? null
-                        : xmlSigKeyInfoKeyNameTransformer.name());
-    }
-
-    public int getAllowedClockSkew() {
-        int result = 0;
-        String allowedClockSkew = getConfig().get(ALLOWED_CLOCK_SKEW);
-        if (allowedClockSkew != null && !allowedClockSkew.isEmpty()) {
-            try {
-                result = Integer.parseInt(allowedClockSkew);
-                if (result < 0) {
-                    result = 0;
-                }
-            } catch (NumberFormatException e) {
-                // ignore it and use 0
-            }
-        }
-        return result;
-    }
-
-    public void setAllowedClockSkew(int allowedClockSkew) {
-        if (allowedClockSkew < 0) {
-            getConfig().remove(ALLOWED_CLOCK_SKEW);
-        } else {
-            getConfig().put(ALLOWED_CLOCK_SKEW, String.valueOf(allowedClockSkew));
-        }
-    }
-
-    public SamlPrincipalType getPrincipalType() {
-        return SamlPrincipalType.from(getConfig().get(PRINCIPAL_TYPE), SamlPrincipalType.SUBJECT);
-    }
-
-    public void setPrincipalType(SamlPrincipalType principalType) {
-        getConfig().put(PRINCIPAL_TYPE,
-                principalType == null
-                        ? null
-                        : principalType.name());
-    }
-
-    public String getPrincipalAttribute() {
-        return getConfig().get(PRINCIPAL_ATTRIBUTE);
-    }
-
-    public void setPrincipalAttribute(String principalAttribute) {
-        getConfig().put(PRINCIPAL_ATTRIBUTE, principalAttribute);
-    }
-
-    public boolean isEnabledFromMetadata() {
-        return Boolean.valueOf(getConfig().get(ENABLED_FROM_METADATA));
-    }
-
-    public void setEnabledFromMetadata(boolean enabled) {
-        getConfig().put(ENABLED_FROM_METADATA, String.valueOf(enabled));
-    }
-
-    public AuthnContextComparisonType getAuthnContextComparisonType() {
-        return AuthnContextComparisonType.fromValue(
-                getConfig().getOrDefault(AUTHN_CONTEXT_COMPARISON_TYPE, AuthnContextComparisonType.EXACT.value()));
-    }
-
-    public void setAuthnContextComparisonType(AuthnContextComparisonType authnContextComparisonType) {
-        getConfig().put(AUTHN_CONTEXT_COMPARISON_TYPE, authnContextComparisonType.value());
-    }
-
-    public String getAuthnContextClassRefs() {
-        return getConfig().get(AUTHN_CONTEXT_CLASS_REFS);
-    }
-
-    public void setAuthnContextClassRefs(String authnContextClassRefs) {
-        getConfig().put(AUTHN_CONTEXT_CLASS_REFS, authnContextClassRefs);
-    }
-
-    public String getAuthnContextDeclRefs() {
-        return getConfig().get(AUTHN_CONTEXT_DECL_REFS);
-    }
-
-    public void setAuthnContextDeclRefs(String authnContextDeclRefs) {
-        getConfig().put(AUTHN_CONTEXT_DECL_REFS, authnContextDeclRefs);
-    }
-
-    public boolean isSignSpMetadata() {
-        return Boolean.valueOf(getConfig().get(SIGN_SP_METADATA));
-    }
-
-    public void setSignSpMetadata(boolean signSpMetadata) {
-        getConfig().put(SIGN_SP_METADATA, String.valueOf(signSpMetadata));
-    }
-
-    public boolean isAllowCreate() {
-        return Boolean.valueOf(getConfig().get(ALLOW_CREATE));
-    }
-
-    public void setAllowCreated(boolean allowCreate) {
-        getConfig().put(ALLOW_CREATE, String.valueOf(allowCreate));
-    }
-
+    // Both the native AuthnRequest builder and our metadata exporter read this value.
+    @Override
     public Integer getAttributeConsumingServiceIndex() {
-        Integer result = null;
-        String strAttributeConsumingServiceIndex = getConfig().get(ATTRIBUTE_CONSUMING_SERVICE_INDEX);
-        if (strAttributeConsumingServiceIndex != null && !strAttributeConsumingServiceIndex.isEmpty()) {
-            try {
-                result = Integer.parseInt(strAttributeConsumingServiceIndex);
-                if (result < 0) {
-                    result = null;
-                }
-            } catch (NumberFormatException e) {
-                // ignore it and use null
+        if (getConfig().get(ATTRIBUTE_CONSUMING_SERVICE_INDEX) == null) {
+            return DEFAULT_ATTRIBUTE_CONSUMING_SERVICE_INDEX;
+        }
+        return super.getAttributeConsumingServiceIndex();
+    }
+
+    @Override
+    public void validate(RealmModel realm) {
+        super.validate(realm);
+        if (isEnabled()) {
+            validateSpid();
+        }
+    }
+
+    /** Existing realms may not have passed through the current admin form. */
+    public boolean checkSpidConfiguration() {
+        try {
+            validateSpid();
+            return true;
+        } catch (IllegalArgumentException ex) {
+            LOG.warnf("Invalid configuration for SPID alias '%s': %s", getAlias(), ex.getMessage());
+            return false;
+        }
+    }
+
+    void validateSpid() {
+        if (!isValidateSignature() || !isWantAssertionsSigned() || !isWantAuthnRequestsSigned()) {
+            throw new IllegalArgumentException("SPID requires signed authentication requests, signed assertions and signature validation");
+        }
+        if (!isSignSpMetadata()) {
+            throw new IllegalArgumentException("SPID requires signed service provider metadata");
+        }
+        // An omitted algorithm uses the native SAML broker's RSA_SHA256 default.
+        String algorithm = getSignatureAlgorithm();
+        if (algorithm != null && !SIGNATURE_ALGORITHMS.contains(algorithm)) {
+            throw new IllegalArgumentException("SPID requires RSA_SHA256 or RSA_SHA512 for signatureAlgorithm");
+        }
+        // Keycloak gives the artifact binding precedence over POST for responses.
+        if (!isPostBindingResponse() || isArtifactBindingResponse()) {
+            throw new IllegalArgumentException("SPID requires HTTP POST for authentication responses");
+        }
+        // The native broker defaults to a persistent NameID when the format is missing.
+        if (!JBossSAMLURIConstants.NAMEID_FORMAT_TRANSIENT.get().equals(getNameIDPolicyFormat())) {
+            throw new IllegalArgumentException("SPID requires a transient NameID");
+        }
+        if (getPrincipalType() == SamlPrincipalType.SUBJECT) {
+            throw new IllegalArgumentException("A transient NameID requires an attribute principal");
+        }
+        if (getPrincipalAttribute() == null || getPrincipalAttribute().isBlank()) {
+            throw new IllegalArgumentException("SPID requires a non-blank principal attribute");
+        }
+        String rawIndex = getConfig().get(ATTRIBUTE_CONSUMING_SERVICE_INDEX);
+        Integer index = getAttributeConsumingServiceIndex();
+        if (index == null || index > 65535 || (rawIndex != null && !rawIndex.matches("[0-9]+"))) {
+            throw new IllegalArgumentException("Attribute consuming service index must be an integer from 0 to 65535");
+        }
+        // The native broker tries to parse every entry returned by getSigningCertificates().
+        String[] certificates = getSigningCertificates();
+        if (certificates.length == 0 || Arrays.stream(certificates).anyMatch(String::isBlank)) {
+            throw new IllegalArgumentException("SPID requires signingCertificate to contain at least one certificate and no blank entries");
+        }
+        // Keycloak falls back to the realm issuer only for an absent or empty SP ID.
+        String entityId = getEntityId();
+        if (entityId != null && !entityId.isEmpty() && entityId.isBlank()) {
+            throw new IllegalArgumentException("SPID entityId cannot contain only whitespace");
+        }
+        if (getIdpEntityId() == null || getIdpEntityId().isBlank()) {
+            throw new IllegalArgumentException("SPID requires the IdP entity ID");
+        }
+        if (getSingleSignOnServiceUrl() == null || getSingleSignOnServiceUrl().isBlank()) {
+            throw new IllegalArgumentException("SPID requires a non-blank singleSignOnServiceUrl");
+        }
+        String comparison = getConfig().getOrDefault(AUTHN_CONTEXT_COMPARISON_TYPE, "exact");
+        if (!"exact".equals(comparison) && !"minimum".equals(comparison)) {
+            throw new IllegalArgumentException("SPID supports exact or minimum authentication levels");
+        }
+        // SAML allows class references or declaration references. SPID needs the class reference.
+        String declarations = getAuthnContextDeclRefs();
+        if (declarations != null && !"[]".equals(declarations)) {
+            if (!declarations.isBlank() && !declarations.matches("\\s*\\[\\s*\\]\\s*")) {
+                throw new IllegalArgumentException("SPID requires empty authnContextDeclRefs");
+            }
+            // The native broker parses non-empty strings as JSON, including whitespace.
+            setAuthnContextDeclRefs("[]");
+        }
+        // The generic console submits a single edited URI as a JSON string.
+        // The native SAML broker reads a JSON array, including for a single level.
+        String refs = getAuthnContextClassRefs();
+        for (String level : LEVELS) {
+            if (level.equals(refs) || ("\"" + level + "\"").equals(refs)) {
+                setAuthnContextClassRefs("[\"" + level + "\"]");
+                break;
             }
         }
-        return result;
-    }
-
-    public void setAttributeConsumingServiceIndex(Integer attributeConsumingServiceIndex) {
-        if (attributeConsumingServiceIndex == null || attributeConsumingServiceIndex < 0) {
-            getConfig().remove(ATTRIBUTE_CONSUMING_SERVICE_INDEX);
-        } else {
-            getConfig().put(ATTRIBUTE_CONSUMING_SERVICE_INDEX, String.valueOf(attributeConsumingServiceIndex));
+        String level = requestedLevel();
+        if (!isForceAuthn() && !LEVELS.getFirst().equals(level)) {
+            throw new IllegalArgumentException("SPID requires ForceAuthn for SpidL2 and SpidL3");
         }
     }
 
-    public void setAttributeConsumingServiceName(String attributeConsumingServiceName) {
-        getConfig().put(ATTRIBUTE_CONSUMING_SERVICE_NAME, attributeConsumingServiceName);
-    }
-
-    public String getAttributeConsumingServiceName() {
-        return getConfig().get(ATTRIBUTE_CONSUMING_SERVICE_NAME);
+    String requestedLevel() {
+        String json = getAuthnContextClassRefs();
+        try {
+            String[] levels = json == null ? null : JsonSerialization.readValue(json, String[].class);
+            if (levels != null && levels.length == 1 && levels[0] != null && LEVELS.contains(levels[0])) {
+                return levels[0];
+            }
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Expected a JSON array containing one SPID level URI", e);
+        }
+        throw new IllegalArgumentException("Provide exactly one valid SPID level URI (SpidL1, SpidL2 or SpidL3)");
     }
 
     public String getOrganizationNames() {
@@ -444,21 +213,6 @@ public class SpidIdentityProviderConfig extends IdentityProviderModel {
 
     public void setOrganizationUrls(String organizationUrls) {
         getConfig().put(ORGANIZATION_URLS, organizationUrls);
-    }
-
-    @Override
-    public void validate(RealmModel realm) {
-        SslRequired sslRequired = realm.getSslRequired();
-
-        checkUrl(sslRequired, getSingleLogoutServiceUrl(), SINGLE_LOGOUT_SERVICE_URL);
-        checkUrl(sslRequired, getSingleSignOnServiceUrl(), SINGLE_SIGN_ON_SERVICE_URL);
-        // transient name id format is not accepted together with principaltype
-        // SubjectnameId
-        if (JBossSAMLURIConstants.NAMEID_FORMAT_TRANSIENT.get().equals(getNameIDPolicyFormat())
-                && SamlPrincipalType.SUBJECT == getPrincipalType())
-            throw new IllegalArgumentException(
-                    "Can not have Transient NameID Policy Format together with SUBJECT Principal Type");
-
     }
 
     public boolean isSpPrivate() {
@@ -624,39 +378,39 @@ public class SpidIdentityProviderConfig extends IdentityProviderModel {
     public String getBillingCodiceFiscale() {
         return getConfig().get(BILLING_CODICE_FISCALE);
     }
-    
+
     public void setBillingCodiceFiscale(String billingCodiceFiscale) {
         getConfig().put(BILLING_CODICE_FISCALE, billingCodiceFiscale);
     }
-    
+
     public String getBillingAnagraficaNome() {
         return getConfig().get(BILLING_ANAGRAFICA_NOME);
     }
-    
+
     public void setBillingAnagraficaNome(String billingAnagraficaNome) {
         getConfig().put(BILLING_ANAGRAFICA_NOME, billingAnagraficaNome);
     }
-    
+
     public String getBillingAnagraficaCognome() {
         return getConfig().get(BILLING_ANAGRAFICA_COGNOME);
     }
-    
+
     public void setBillingAnagraficaCognome(String billingAnagraficaCognome) {
         getConfig().put(BILLING_ANAGRAFICA_COGNOME, billingAnagraficaCognome);
     }
-    
+
     public String getBillingAnagraficaTitolo() {
         return getConfig().get(BILLING_ANAGRAFICA_TITOLO);
     }
-    
+
     public void setBillingAnagraficaTitolo(String billingAnagraficaTitolo) {
         getConfig().put(BILLING_ANAGRAFICA_TITOLO, billingAnagraficaTitolo);
     }
-    
+
     public String getBillingAnagraficaCodiceEORI() {
         return getConfig().get(BILLING_ANAGRAFICA_CODICE_EORI);
     }
-    
+
     public void setBillingAnagraficaCodiceEORI(String billingAnagraficaCodiceEORI) {
         getConfig().put(BILLING_ANAGRAFICA_CODICE_EORI, billingAnagraficaCodiceEORI);
     }
