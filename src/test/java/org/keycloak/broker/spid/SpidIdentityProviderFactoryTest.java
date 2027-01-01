@@ -1,6 +1,7 @@
 package org.keycloak.broker.spid;
 
 import org.junit.jupiter.api.Test;
+import org.keycloak.broker.provider.IdentityProviderFactory;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.provider.ProviderConfigProperty;
 import org.keycloak.services.DefaultKeycloakSession;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.ResourceBundle;
+import java.util.ServiceLoader;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -164,9 +166,39 @@ class SpidIdentityProviderFactoryTest {
     }
 
     @Test
-    void testGetName() {
-        String expected = "SPID";
-        assertEquals(expected, factory.getName());
+    void registeredFactoriesPreserveProviderIdsAndAliases() {
+        var factories = ServiceLoader.load(IdentityProviderFactory.class).stream()
+                .filter(provider -> SpidIdentityProviderFactory.class.isAssignableFrom(provider.type()))
+                .map(provider -> (SpidIdentityProviderFactory) provider.get())
+                .toList();
+        assertEquals(List.of("saml-spid", "spid"), factories.stream()
+                .map(SpidIdentityProviderFactory::getId).sorted().toList());
+
+        for (var registered : factories) {
+            var model = registered.createConfig();
+            model.setProviderId(registered.getId());
+            model.setAlias("spidtestidp");
+            var config = registered.create(createSession(), model).getConfig();
+            assertEquals(registered.getId(), config.getProviderId());
+            assertEquals("spidtestidp", config.getAlias());
+        }
+    }
+
+    @Test
+    void legacyEditorExposesSamlFieldsAndSharedSpidPropertiesOnce() {
+        var legacy = new LegacySpidIdentityProviderFactory();
+        var names = legacy.getConfigProperties().stream().map(ProviderConfigProperty::getName).toList();
+        assertEquals(names.size(), names.stream().distinct().count());
+        assertTrue(names.containsAll(List.of("entityId", "idpEntityId", "singleSignOnServiceUrl",
+                "singleLogoutServiceUrl", "signingCertificate", "attributeConsumingServiceIndex",
+                "attributeConsumingServiceName")));
+        assertTrue(names.containsAll(factory.getConfigProperties().stream().map(ProviderConfigProperty::getName).toList()));
+    }
+
+    @Test
+    void providerNamesDistinguishNewAndDeprecatedConnections() {
+        assertEquals("SAML-SPID", factory.getName());
+        assertEquals("SPID (deprecated)", new LegacySpidIdentityProviderFactory().getName());
     }
 
     @Test

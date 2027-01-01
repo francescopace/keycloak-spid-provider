@@ -1,4 +1,4 @@
-<fpa:CessionarioCommittente xmlns:fpa="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2">
+<fpa:CessionarioCommittente xmlns:fpa="https://spid.gov.it/invoicing-extensions">
     <fpa:DatiAnagrafici>
         <fpa:IdFiscaleIVA>
             <fpa:IdPaese>IT</fpa:IdPaese>
@@ -6,6 +6,7 @@
         </fpa:IdFiscaleIVA>
         <fpa:Anagrafica>
             <fpa:Denominazione>Azienda_Destinataria_Fatturazione</fpa:Denominazione>
+            <fpa:CodEORI>IT01234567890</fpa:CodEORI>
         </fpa:Anagrafica>
     </fpa:DatiAnagrafici>
     <fpa:Sede>

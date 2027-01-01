@@ -12,7 +12,7 @@ public class SpidSPMetadataResourceHelper {
 
     private static final String XMLNS_NS = "http://www.w3.org/2000/xmlns/";
     private static final String SPID_METADATA_EXTENSIONS_NS = "https://spid.gov.it/saml-extensions";
-    private static final String FPA_METADATA_EXTENSIONS_NS = "http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2";
+    private static final String FPA_METADATA_EXTENSIONS_NS = "https://spid.gov.it/invoicing-extensions";
 
     private static final String FPA_QUALIFIED_NAME = "xmlns:fpa";
 
@@ -34,7 +34,7 @@ public class SpidSPMetadataResourceHelper {
      * 
      * 
      * <pre>
-     * &lt;md:Extensions xmlns:fpa="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2">
+     * &lt;md:Extensions xmlns:fpa="https://spid.gov.it/invoicing-extensions">
      *  &lt;fpa:CessionarioCommittente>
      *    &lt;fpa:DatiAnagrafici>
      *      &lt;fpa:IdFiscaleIVA>
@@ -51,7 +51,7 @@ public class SpidSPMetadataResourceHelper {
      *         &lt;fpa:Nome>Mario&lt;/fpa:Nome>
      *         &lt;fpa:Cognome>Rossi&lt;/fpa:Cognome>
      *         &lt;fpa:Titolo>Doctor&lt;/fpa:Titolo>
-     *         &lt;fpa:CodiceEORI>IT01234567890&lt;/fpa:CodiceEORI>
+     *         &lt;fpa:CodEORI>IT01234567890&lt;/fpa:CodEORI>
      *      &lt;/fpa:Anagrafica>
      *    &lt;/fpa:DatiAnagrafici>
      *    &lt;fpa:Sede>
@@ -138,8 +138,8 @@ public class SpidSPMetadataResourceHelper {
             anagrafica.appendChild(titolo);
         }
         if (isNotBlank(config.getBillingAnagraficaCodiceEORI())) {
-            // Create the CodiceEORI element and set its text content
-            Element codiceEORI = createFPAElement("fpa:CodiceEORI", document);
+            // Create the CodEORI element and set its text content
+            Element codiceEORI = createFPAElement("fpa:CodEORI", document);
             codiceEORI.setTextContent(config.getBillingAnagraficaCodiceEORI());
             anagrafica.appendChild(codiceEORI);
         }
@@ -184,7 +184,7 @@ public class SpidSPMetadataResourceHelper {
      * 
      * 
      * <pre>
-     * &lt;md:Extensions xmlns:fpa="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2">
+     * &lt;md:Extensions xmlns:fpa="https://spid.gov.it/invoicing-extensions">
      *   &lt;fpa:TerzoIntermediarioSoggettoEmittente>
      *         terzo_intermediario_soggetto_emittente
      *   &lt;/fpa:TerzoIntermediarioSoggettoEmittente>

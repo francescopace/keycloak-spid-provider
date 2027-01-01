@@ -110,15 +110,6 @@ public class SpidSAMLEndpointHelper {
             if (responseIssueInstant.compare(nowXmlGregorianCalendar) == DatatypeConstants.GREATER) {
                 return "SpidSamlCheck_15";
             }
-
-            //110 IssueInstant must not have milliseconds, this is not an error anymore https://www.spid.gov.it/wp-content/uploads/2021/07/SPID_QAD.pdf
-            int responseIssueInstantMillisecond = responseIssueInstant.getMillisecond();
-            if (responseIssueInstantMillisecond > 0) {
-                logger.debug("responseIssueInstant has milliseconds, SpidSamlCheck_110");
-                //return "SpidSamlCheck_110";
-            }
-
-
         } catch (DatatypeConfigurationException e) {
             logger.error("Could not convert request IssueInstant to XMLGregorianCalendar, wrong format?");
             return "SpidFault_ErrorCode_nr3";
@@ -235,14 +226,6 @@ public class SpidSAMLEndpointHelper {
                     return "SpidSamlCheck_40";
 
                 }
-
-                //110 Assertion IssueInstant with milliseconds, this is not an error anymore https://www.spid.gov.it/wp-content/uploads/2021/07/SPID_QAD.pdf
-                int assertionIssueInstantXMLMillisecond = assertionIssueInstantXML.getMillisecond();
-                if (assertionIssueInstantXMLMillisecond > 0) {
-                    logger.debug("responseIssueInstant (in assertion) has milliseconds, SpidSamlCheck_110");
-                    //return "SpidSamlCheck_110";
-                }
-
             } catch (DatatypeConfigurationException e) {
                 logger.error("Could not convert request IssueInstant to XMLGregorianCalendar, wrong format?");
                 return "SpidFault_ErrorCode_nr3";
@@ -583,13 +566,15 @@ public class SpidSAMLEndpointHelper {
 
     public String checkSpidStatus(ResponseType responseType) {
         if (!isSuccessfulSamlResponse(responseType)) {
-            // Translate SPID error codes to meaningful messages
-            boolean isSpidFault = responseType.getStatus() != null && responseType.getStatus().getStatusMessage() != null && responseType.getStatus().getStatusMessage().startsWith("ErrorCode nr");
-            if (isSpidFault) {
-                return "SpidFault_" + responseType.getStatus().getStatusMessage().replace(' ', '_');
-            } else {
-                return responseType.getStatus() == null ? "SpidSamlCheck_23" : responseType.getStatus().getStatusMessage();
+            if (responseType == null || responseType.getStatus() == null) {
+                return "SpidSamlCheck_23";
             }
+            // Only use message keys available in the SPID resource bundles.
+            String message = responseType.getStatus().getStatusMessage();
+            if (message != null && message.matches("ErrorCode nr([2-9]|1[0-9]|2[0-3]|25)")) {
+                return "SpidFault_" + message.replace(' ', '_');
+            }
+            return "SpidFault_unknown";
         }
         return null;
     }

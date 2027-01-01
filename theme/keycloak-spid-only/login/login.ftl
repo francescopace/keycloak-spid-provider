@@ -1,9 +1,26 @@
 <#import "template.ftl" as layout>
-<@layout.registrationLayout displayMessage=!messagesPerField.existsError('username','password') displayInfo=realm.password && realm.registrationAllowed && !registrationDisabled??; section>
+<#-- Only IdpUsernamePasswordForm during account linking needs local credentials. -->
+<#assign linking = (registrationDisabled!false) && realm.password
+    && url.loginAction?keep_before("?")?ends_with("/login-actions/first-broker-login")>
+<@layout.registrationLayout displayMessage=(linking || !messagesPerField.existsError('username','password')) displayInfo=realm.password && realm.registrationAllowed && !registrationDisabled??; section>
     <#if section = "header">
-        ${msg("loginAccountTitle")}
+        ${msg(linking?then("confirmLinkIdpTitle", "loginAccountTitle"))}
     <#elseif section = "form">
     <div id="kc-form">
+        <#if linking>
+            <form id="kc-form-login" action="${url.loginAction}" method="post">
+                <#if !usernameHidden??>
+                    <label for="username">${msg("username")}</label>
+                    <input id="username" class="${properties.kcInputClass!}" name="username"
+                           value="${(login.username!'')}" type="text" autocomplete="username" />
+                </#if>
+                <label for="password">${msg("password")}</label>
+                <input id="password" class="${properties.kcInputClass!}" name="password"
+                       type="password" autocomplete="current-password" autofocus />
+                <button id="kc-login" class="${properties.kcButtonClass!} ${properties.kcButtonPrimaryClass!}"
+                        type="submit">${msg("doLogIn")}</button>
+            </form>
+        </#if>
         <!-- SPID -->
         <#if social.providers??>
           <div class="spid-title">${msg("login.spid.access")}</div>

@@ -3,7 +3,6 @@ package org.keycloak.broker.spid;
 import nl.altindag.log.LogCaptor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -24,6 +23,7 @@ import javax.xml.namespace.QName;
 import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.concurrent.TimeUnit;
@@ -131,22 +131,6 @@ class SpidSAMLEndpointHelperTest {
         // Then
         assertEquals(expectedError, actualError);
     }
-
-    @Test
-    @Disabled("Not checked by new AGID rules")
-    void raiseSpidSamlCheck110() throws DatatypeConfigurationException {
-        // Given
-        String expectedError = "SpidSamlCheck_110";
-
-        ResponseType responseType = CompleteResponseType("responseTimeInFuture", "2024-04-10T09:22:28.999Z");
-
-        // When
-        String actualError = DefaultHelper().verifySpidResponse(null, null, null, responseType, "2024-04-10T09:22:28.065Z", null);
-
-        // Then
-        assertEquals(expectedError, actualError);
-    }
-
 
     @Test
     void raiseSpidSamlCheck17() throws DatatypeConfigurationException {
@@ -371,24 +355,6 @@ class SpidSAMLEndpointHelperTest {
         // Then
         assertEquals(expectedError, actualError);
     }
-
-    @Test
-    @Disabled("Not checked by new AGID rules")
-    void raiseSpidSamlCheck110FromAssertion() throws DatatypeConfigurationException {
-        // Given
-        String expectedError = "SpidSamlCheck_110";
-
-        Element samlAssertion = samlAssertion();
-        // with milliseconds
-        samlAssertion.setAttribute("IssueInstant", "2024-04-10T09:23:28.065Z");
-
-        // When
-        String actualError = DefaultHelper().verifySpidResponse(samlResponseElement(), samlAssertion, "spid-php_4be997744d3fde7b019fcfcae44d295ab3adb82c21", CompleteResponseType(), "2024-04-10T09:22:28.000Z", null);
-
-        // Then
-        assertEquals(expectedError, actualError);
-    }
-
 
     @Test
     void raiseSpidSamlCheck42() throws DatatypeConfigurationException {
@@ -1410,26 +1376,41 @@ class SpidSAMLEndpointHelperTest {
 
 
     @Test
-    void raiseNoError() throws DatatypeConfigurationException {
-        // Given
-        Element samlAssertion = samlAssertion();
+    void raiseNoError() {
+        assertNull(verifyIssueInstants("2024-04-10T09:22:28.000Z",
+                "2024-04-10T09:23:28.000Z", "2024-04-10T09:22:28.000Z"));
+    }
 
-        Element subject = DocumentUtil.getChildElement(samlAssertion, new QName("Subject"));
-        Element subjectConfirmation = DocumentUtil.getChildElement(subject, new QName("SubjectConfirmation"));
-        Element subjectConfirmationData = DocumentUtil.getChildElement(subjectConfirmation, new QName("SubjectConfirmationData"));
-        ZonedDateTime to = ZonedDateTime.now().plus(Duration.of(3, TimeUnit.MINUTES.toChronoUnit()));
-        String someMinutesFromNow = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").format(to);
-        subjectConfirmationData.setAttribute("NotOnOrAfter", someMinutesFromNow);
-        // Confirmation NotOnOrAfter is checked with "now"
-        Element conditions = DocumentUtil.getChildElement(samlAssertion, new QName("Conditions"));
-        conditions.setAttribute("NotOnOrAfter", someMinutesFromNow);
+    // SPID SAML Check 110 allows fractional seconds on both Response and Assertion.
+    @ParameterizedTest(name = "Response +{0} ms, Assertion +{1} ms")
+    @CsvSource(value = {
+            "1, 1, OK",
+            "180000, 180000, OK",
+            "180001, 180000, SpidSamlCheck_15",
+            "180000, 180001, SpidSamlCheck_40"
+    }, nullValues = "OK")
+    void checksIssueInstantsWithMillisecondPrecision(long responseDelayMs, long assertionDelayMs, String expectedError) {
+        Instant request = Instant.parse("2024-04-10T09:22:28.123Z");
+        assertEquals(expectedError, verifyIssueInstants(request.toString(),
+                request.plusMillis(responseDelayMs).toString(), request.plusMillis(assertionDelayMs).toString()));
+    }
 
-        // When
-        String actualResult = DefaultHelper().verifySpidResponse(samlResponseElement(), samlAssertion, "spid-php_4be997744d3fde7b019fcfcae44d295ab3adb82c21", CompleteResponseType(), "2024-04-10T09:22:28.000Z", "https://login.agid.gov.it/saml/module.php/saml/sp/saml2-acs.php/service");
+    private String verifyIssueInstants(String requestTime, String responseTime, String assertionTime) {
+        Element response = samlResponseElement();
+        response.setAttribute("IssueInstant", responseTime);
+        Element assertion = DocumentUtil.getChildElement(response, new QName("Assertion"));
+        assertion.setAttribute("IssueInstant", assertionTime);
 
-        // Then
-        assertNull(actualResult);
+        // Keep both expirations in the future independently of the fixed issue times.
+        String expiry = Instant.now().plusSeconds(180).toString();
+        Element subject = DocumentUtil.getChildElement(assertion, new QName("Subject"));
+        Element confirmation = DocumentUtil.getChildElement(subject, new QName("SubjectConfirmation"));
+        DocumentUtil.getChildElement(confirmation, new QName("SubjectConfirmationData")).setAttribute("NotOnOrAfter", expiry);
+        DocumentUtil.getChildElement(assertion, new QName("Conditions")).setAttribute("NotOnOrAfter", expiry);
 
+        return DefaultHelper().verifySpidResponse(response, assertion,
+                "spid-php_4be997744d3fde7b019fcfcae44d295ab3adb82c21", CompleteResponseType("id", responseTime),
+                requestTime, "https://login.agid.gov.it/saml/module.php/saml/sp/saml2-acs.php/service");
     }
 
     private void printDoc(Document document) {
@@ -1598,6 +1579,12 @@ class SpidSAMLEndpointHelperTest {
         // Then
         assertAll("Validation error", () -> assertFalse(actual), () -> assertThat(logCaptor.getErrorLogs()).containsExactly("Response Validation Error: received SubjectConfirmationData InResponseTo attribute does not match the expected request ID"));
 
+    }
+
+    @Test
+    void unknownStatusUsesLocalizedFallback() {
+        assertEquals("SpidFault_unknown", DefaultHelper().checkSpidStatus(UserAnomalies("ErrorCode nr999")));
+        assertEquals("SpidFault_unknown", DefaultHelper().checkSpidStatus(UserAnomalies("Unexpected status")));
     }
 
     @Test

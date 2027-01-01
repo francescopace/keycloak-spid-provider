@@ -1,1 +1,2 @@
 org.keycloak.broker.spid.SpidIdentityProviderFactory
+org.keycloak.broker.spid.LegacySpidIdentityProviderFactory

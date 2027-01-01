@@ -13,7 +13,7 @@ class SpidUserAttributeMapperTest {
     @Test
     void testGetCompatibleProviders() {
         String[] actualCompatibleProviders = mapper.getCompatibleProviders();
-        assertArrayEquals(SpidUserAttributeMapper.COMPATIBLE_PROVIDERS, actualCompatibleProviders);
+        assertArrayEquals(new String[]{"saml-spid", "spid"}, actualCompatibleProviders);
     }
 
     @Test

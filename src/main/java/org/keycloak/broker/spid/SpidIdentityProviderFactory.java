@@ -47,6 +47,8 @@ public class SpidIdentityProviderFactory extends AbstractIdentityProviderFactory
     protected static final Logger logger = Logger.getLogger(SpidIdentityProviderFactory.class);
 
     public static final String PROVIDER_ID = SAMLIdentityProviderFactory.PROVIDER_ID + "-spid";
+    public static final String LEGACY_PROVIDER_ID = "spid";
+    public static final List<String> PROVIDER_IDS = List.of(PROVIDER_ID, LEGACY_PROVIDER_ID);
 
     private static final String MACEDIR_ENTITY_CATEGORY = "http://macedir.org/entity-category";
     private static final String REFEDS_HIDE_FROM_DISCOVERY = "http://refeds.org/category/hide-from-discovery";
@@ -55,7 +57,7 @@ public class SpidIdentityProviderFactory extends AbstractIdentityProviderFactory
 
     @Override
     public String getName() {
-        return "SPID";
+        return "SAML-SPID";
     }
 
     @Override

@@ -59,6 +59,7 @@ import java.security.PublicKey;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import javax.xml.crypto.dsig.CanonicalizationMethod;
 import javax.xml.parsers.ParserConfigurationException;
@@ -85,7 +86,7 @@ public class SpidSpMetadataResourceProvider implements RealmResourceProvider {
 
     public static final String XMLNS_NS = "http://www.w3.org/2000/xmlns/";
     public static final String SPID_METADATA_EXTENSIONS_NS = "https://spid.gov.it/saml-extensions";
-    public static final String FPA_METADATA_EXTENSIONS_NS = "http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2";
+    public static final String FPA_METADATA_EXTENSIONS_NS = "https://spid.gov.it/invoicing-extensions";
 
     private KeycloakSession session;
 
@@ -102,18 +103,16 @@ public class SpidSpMetadataResourceProvider implements RealmResourceProvider {
     @Produces("text/xml; charset=utf-8")
     public Response get() {
         try {
-            // Retrieve all enabled SPID Identity Providers for this realms
             RealmModel realm = session.getContext().getRealm();
-            List<IdentityProviderModel> lstSpidIdentityProviders = realm.getIdentityProvidersStream()
-                    .filter(t -> t.getProviderId().equals(SpidIdentityProviderFactory.PROVIDER_ID) &&
-                            t.isEnabled())
-                    .sorted(this::compareByGuiOrderOrAlias)
-                    .toList();
+            List<IdentityProviderModel> lstSpidIdentityProviders;
+            try (Stream<IdentityProviderModel> providers = realm.getIdentityProvidersStream()) {
+                lstSpidIdentityProviders = enabledProviders(providers);
+            }
 
             if (lstSpidIdentityProviders.isEmpty())
                 throw new Exception("No SPID providers found!");
 
-            // Create an instance of the first SPID Identity Provider in gui or, as a fallback, alphabetical order
+            // The alphabetically first alias supplies the shared SP configuration.
             SpidIdentityProviderFactory providerFactory = new SpidIdentityProviderFactory();
             SpidIdentityProvider firstSpidProvider = providerFactory.create(session, lstSpidIdentityProviders.get(0));
 
@@ -136,7 +135,9 @@ public class SpidSpMetadataResourceProvider implements RealmResourceProvider {
 
             boolean wantAuthnRequestsSigned = firstSpidProvider.getConfig().isWantAuthnRequestsSigned();
             boolean wantAssertionsSigned = firstSpidProvider.getConfig().isWantAssertionsSigned();
-            boolean wantAssertionsEncrypted = firstSpidProvider.getConfig().isWantAssertionsEncrypted();
+            boolean wantAssertionsEncrypted = lstSpidIdentityProviders.stream()
+                    .map(SpidIdentityProviderConfig::new)
+                    .anyMatch(SpidIdentityProviderConfig::isWantAssertionsEncrypted);
             String configEntityId = firstSpidProvider.getConfig().getEntityId();
             String entityId = getEntityId(configEntityId, uriInfo, realm);
             String nameIDPolicyFormat = firstSpidProvider.getConfig().getNameIDPolicyFormat();
@@ -306,6 +307,7 @@ public class SpidSpMetadataResourceProvider implements RealmResourceProvider {
 
                 Document metadataDocument = DocumentUtil.getDocument(descriptor);
                 SAML2Signature signatureHelper = new SAML2Signature();
+                signatureHelper.setX509Certificate(activeKey.getCertificate());
                 signatureHelper.setSignatureMethod(firstSpidProvider.getSignatureAlgorithm().getXmlSignatureMethod());
                 signatureHelper
                         .setDigestMethod(firstSpidProvider.getSignatureAlgorithm().getXmlSignatureDigestMethod());
@@ -325,23 +327,12 @@ public class SpidSpMetadataResourceProvider implements RealmResourceProvider {
         }
     }
 
-    private int compareByGuiOrderOrAlias(IdentityProviderModel id1, IdentityProviderModel id2){
-        String guiOrder1 = id1.getConfig().get("guiOrder");
-        String guiOrder2 = id2.getConfig().get("guiOrder");
-
-        if (guiOrder1 != null && guiOrder2 != null){
-            int o1 = 0;
-            int o2 = 0;
-            try{
-                o1 = Integer.parseInt(guiOrder1);
-                o2 = Integer.parseInt(guiOrder2);
-            }catch ( NumberFormatException e){
-                logger.warn("Cannot parse guiOrder");
-            }
-            return Integer.compare(o1, o2);
-        }else{
-            return id1.getAlias().compareTo(id2.getAlias());
-        }
+    static List<IdentityProviderModel> enabledProviders(Stream<IdentityProviderModel> providers) {
+        // Alias order determines the default ACS and its indices independently of the login page order.
+        return providers.filter(IdentityProviderModel::isEnabled)
+                .filter(model -> SpidIdentityProviderFactory.PROVIDER_IDS.contains(model.getProviderId()))
+                .sorted(Comparator.comparing(IdentityProviderModel::getAlias))
+                .toList();
     }
 
     private static KeyDescriptorType asSigningKeyDescriptor(Element value){

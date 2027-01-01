@@ -36,7 +36,7 @@ import java.util.regex.Pattern;
 
 public class SpidUsernameTemplateMapper extends UsernameTemplateMapper  {
 
-    public static final String[] COMPATIBLE_PROVIDERS = {SpidIdentityProviderFactory.PROVIDER_ID};
+    public static final String[] COMPATIBLE_PROVIDERS = SpidIdentityProviderFactory.PROVIDER_IDS.toArray(String[]::new);
 
     public static final String PROVIDER_ID = "spid-saml-username-idp-mapper";
 
@@ -114,7 +114,7 @@ public class SpidUsernameTemplateMapper extends UsernameTemplateMapper  {
                             value = value.split("^(?i)TINIT-")[1];
 
 
-                        m.appendReplacement(sb,transformer.apply(value));
+                        m.appendReplacement(sb, Matcher.quoteReplacement(transformer.apply(value)));
                         break;
                     }
                 }

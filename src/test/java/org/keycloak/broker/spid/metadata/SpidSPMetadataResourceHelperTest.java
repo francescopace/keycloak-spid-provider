@@ -42,6 +42,7 @@ class SpidSPMetadataResourceHelperTest {
         defaultConfig.setBillingIdPaese("IT");
         defaultConfig.setBillingIdCodice("+390123456789");
         defaultConfig.setBillingAnagraficaDenominazione("Azienda_Destinataria_Fatturazione");
+        defaultConfig.setBillingAnagraficaCodiceEORI("IT01234567890");
         defaultConfig.setBillingSedeIndirizzo("via [...]");
         defaultConfig.setBillingSedeNumeroCivico("99");
         defaultConfig.setBillingSedeCap("12345");
@@ -99,7 +100,7 @@ class SpidSPMetadataResourceHelperTest {
     @Test
     void testTerzoIntermediarioSoggettoEmittenteBillingExtension()
             throws ConfigurationException, TransformerException, IOException {
-        final String expected = "<fpa:TerzoIntermediarioSoggettoEmittente xmlns:fpa=\"http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2\">terzo_intermediario_soggetto_emittente</fpa:TerzoIntermediarioSoggettoEmittente>\n";
+        final String expected = "<fpa:TerzoIntermediarioSoggettoEmittente xmlns:fpa=\"https://spid.gov.it/invoicing-extensions\">terzo_intermediario_soggetto_emittente</fpa:TerzoIntermediarioSoggettoEmittente>\n";
 
         ContactType contactType = new ContactType(ContactTypeType.BILLING);
 

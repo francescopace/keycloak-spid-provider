@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.keycloak.broker.provider.BrokeredIdentityContext;
-import org.keycloak.broker.spid.SpidIdentityProviderFactory;
 import org.keycloak.dom.saml.v2.assertion.AssertionType;
 import org.keycloak.dom.saml.v2.assertion.AttributeStatementType;
 import org.keycloak.dom.saml.v2.assertion.AttributeType;
@@ -27,7 +26,7 @@ class SpidUsernameTemplateMapperTest {
 
     @Test
     void testGetCompatibleProviders() {
-        String[] expected = { SpidIdentityProviderFactory.PROVIDER_ID };
+        String[] expected = { "saml-spid", "spid" };
         assertArrayEquals(expected, mapper.getCompatibleProviders());
     }
 

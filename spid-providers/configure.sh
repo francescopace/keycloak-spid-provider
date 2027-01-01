@@ -1,12 +1,14 @@
 #!/bin/bash
 
-# Configuration
-KCADM=${1:-/opt/eap/bin/kcadm.sh}    # Location of kcadm.sh
-KSERVER=${2:-http://localhost:8080}  # Server host:port
-KTREALM=${3:-my-spid}                # Target Realm
-CLEAN_UP=false                       # If set to true deletes every provider in the SP list
+set -euo pipefail
 
-# List of Service Providers
+# Optional arguments: kcadm.sh path, server URL and target realm.
+KCADM=${1:-${KC_HOME:+$KC_HOME/bin/}kcadm.sh}
+KSERVER=${2:-http://localhost:8080}
+KTREALM=${3:-my-spid}
+resources=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/resources
+
+# List of identity providers
 IDP=(
 "infocertid"
 "namirialid"
@@ -24,55 +26,30 @@ IDP=(
 "test/spidtestidp"
 )
 
-# Counter for server calls
-ADMIN_CALLS=0
+# Keep the CLI session and generated mappers private to this run.
+umask 077
+work=$(mktemp -d "${TMPDIR:-/tmp}/spid-providers.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-START=$(date +%s)
+kcadm() {
+    "$KCADM" "$@" --config "$work/kcadm.config"
+}
 
-# Configure keycloak
-if ! ${KCADM} config credentials --server ${KSERVER} --realm master --user admin
-then
-    exit 1
-fi
-(( ADMIN_CALLS++ ))
+kcadm config credentials --server "$KSERVER" --realm master --user admin
+echo "Creating SPID providers on $KSERVER in realm $KTREALM"
+read -r -n 1 -p "Press any key to continue..."
 
-echo "##########################################################################################"
-echo "# Location of kcadm.sh: ${KCADM}"
-echo "# Server is at ${KSERVER}"
-echo "# Target realm is ${KTREALM}"
-if [ "${CLEAN_UP}" == true ]; then
-    echo "#"
-    echo "# WARNING: This session will delete every Identity provider of the list. "
-    echo "# Press CTRL+C now if this was a mistake!" 
-    echo "#"
-fi
-echo "##########################################################################################"
-read -n1 -r -p "Press any key to continue..." key
-
-for idp in "${IDP[@]}";
-do
-    # sanitize idp alias
-    idp_alias=${idp/test\//}
-    if [ "${CLEAN_UP}" == true ]; then
-        echo "Deleting Identity Provider with alias ${idp_alias}"
-        ${KCADM} delete identity-provider/instances/${idp_alias} -r ${KTREALM}
-        (( ADMIN_CALLS++ ))
-        continue
-    fi
-    echo "Creating Identity Provider with alias ${idp_alias}"
-    ${KCADM} create identity-provider/instances -r ${KTREALM} -f resources/idp/${idp}.json
-    (( ADMIN_CALLS++ ))
-    echo "Creating custom mappers for provider ${idp_alias}"
-    for file in resources/mappers/*.json; 
-    do
-        dest_file="/tmp/${idp_alias}-${file##*/}"
-        cat ${file} | sed "s/CHANGE-IT/${idp_alias}/" > ${dest_file}
-        ${KCADM} create identity-provider/instances/${idp_alias}/mappers -r ${KTREALM} -f ${dest_file}
-        (( ADMIN_CALLS++ ))
+for idp in "${IDP[@]}"; do
+    idp_alias=${idp##*/}
+    echo "Creating Identity Provider with alias $idp_alias"
+    kcadm create identity-provider/instances -r "$KTREALM" -f "$resources/idp/$idp.json"
+    echo "Creating custom mappers for provider $idp_alias"
+    for file in "$resources"/mappers/*.json; do
+        sed "s/CHANGE-IT/$idp_alias/" "$file" > "$work/mapper.json"
+        kcadm create "identity-provider/instances/$idp_alias/mappers" -r "$KTREALM" -f "$work/mapper.json"
     done
 done
 
-END=$(date +%s)
-
-echo "Done. Keycloak server received ${ADMIN_CALLS} http requests in about $((END-START)) seconds"
-
+echo "Done. Created ${#IDP[@]} SPID providers and their mappers."
