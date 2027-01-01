@@ -1,0 +1,9 @@
+{
+  "name": "Company Name",
+  "identityProviderMapper": "spid-user-attribute-idp-mapper",
+  "config": {
+    "syncMode": "INHERIT",
+    "user.attribute": "spid-companyName",
+    "attribute.name": "companyName"
+  }
+}

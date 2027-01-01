@@ -1,0 +1,9 @@
+{
+  "name": "Address",
+  "identityProviderMapper": "spid-user-attribute-idp-mapper",
+  "config": {
+    "syncMode": "INHERIT",
+    "user.attribute": "spid-address",
+    "attribute.name": "address"
+  }
+}

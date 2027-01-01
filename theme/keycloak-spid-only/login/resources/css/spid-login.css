@@ -1,49 +1,84 @@
-body {
-    font-size: 0.9em;
+.spid-access {
+    width: min(100%, 16rem);
+    margin: 1.5rem auto;
 }
 
-.card-pf {
-    max-width: 600px;
+.button-spid {
+    display: flex;
+    align-items: center;
+    min-height: 3.25rem;
+    background: #06c;
+    color: #fff;
+    font-weight: 600;
+    list-style: none;
+    cursor: pointer;
 }
 
-.spid-title {
-    display: block;
-    font-size: 2em;
-    margin-bottom: 15px;
-    border-color: #666666;
-    border-style: none;
-    border-width: 0 0 1px 0;
+.button-spid::-webkit-details-marker {
+    display: none;
 }
 
-.spid-info {
-    display: block;
-    margin-bottom: 15px;
+.button-spid img {
+    margin-inline: 0.75rem;
+}
+
+.button-spid span {
+    padding: 0.75rem;
+    border-inline-start: 1px solid #ffffff80;
+}
+
+.button-spid:hover,
+.button-spid:focus-visible {
+    background: #036;
+}
+
+#spid-providers {
+    padding: 0;
+    margin: 0;
+    list-style: none;
+    background: #fff;
+    border: 1px solid #ddd;
+}
+
+#spid-providers li + li {
+    border-top: 1px solid #ddd;
+}
+
+#spid-providers a {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 3rem;
+    padding: 0.5rem;
+    color: #036;
+    overflow-wrap: anywhere;
+}
+
+#spid-providers a:hover,
+#spid-providers a:focus-visible {
+    background: #e6f2ff;
+}
+
+#spid-providers img:not([width]) {
+    width: 100%;
+    height: 2rem;
+    object-fit: contain;
 }
 
 .spid-info-links {
-    display: block;
-    text-align: right;
-    margin-bottom: 15px;
-}
-
-.spid-info-link {
-    display: block;
-}
-
-.spid-idp-button-box {
-    font-size: 0.85em;
-    display: block;
-    margin-bottom: auto 0px 0px auto;
-    text-align: left;
-    margin-top: 15px;
-    padding-top: 15px;
-    border-color: #666666;
-    border-style: solid;
-    border-width: 1px 0 0 0;
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    margin-block: 1.5rem;
+    font-size: 0.875rem;
 }
 
 .spid-logo {
-    width: 60%;
-    margin: 35px auto 0px auto;
-    text-align: center;
+    display: block;
+    width: min(100%, 14rem);
+    margin: auto;
+    background: #fff;
+    padding: 0.5rem;
 }
